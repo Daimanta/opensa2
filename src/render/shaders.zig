@@ -451,7 +451,7 @@ const bb_vs_glsl =
 
 const bb_fs_glsl =
     \\#version 430
-    \\uniform vec4 fs_params[1];
+    \\uniform vec4 fs_params[2];
     \\uniform sampler2D tex_smp;
     \\layout(location = 0) in vec2 v_uv;
     \\layout(location = 1) in vec4 v_color;
