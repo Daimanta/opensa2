@@ -4,7 +4,7 @@ name: Release
 # 64-bit and 32-bit Windows and publishes them as a GitHub release. Other pushes and pull
 # requests run nothing. Linux and macOS join once they have been played
 # (add them to the matrix: ubuntu-latest / linux-x86_64 / opensa2 /
-# native, macos-latest / macos-aarch64 / opensa2 / native).
+# x86_64-linux, macos-latest / macos-aarch64 / opensa2 / aarch64-macos).
 on:
   push:
     tags:
@@ -20,7 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, name: windows-x86_64, exe: opensa2.exe, target: native }
+          # An explicit target builds for any x86-64 processor; "native" would
+          # use the build machine's CPU features (AVX-512 and the like) and
+          # crash with "Illegal instruction" on older processors.
+          - { os: windows-latest, name: windows-x86_64, exe: opensa2.exe, target: x86_64-windows }
           # For older 32-bit Windows.
           - { os: windows-latest, name: windows-x86, exe: opensa2.exe, target: x86-windows }
     runs-on: ${{ matrix.os }}
