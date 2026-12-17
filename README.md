@@ -28,7 +28,7 @@ Saves are kept in `%APPDATA%\opensa2` (Windows) or
 ## Building
 
 Requires Zig **0.17.1**. On Linux install `libx11-dev libxi-dev
-libxcursor-dev libgl-dev libasound2-dev`.
+libxcursor-dev libgl-dev libpulse-dev`.
 
 ```sh
 zig build -Doptimize=ReleaseSafe   # the game and tools, into zig-out/bin
