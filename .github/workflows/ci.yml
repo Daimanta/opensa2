@@ -1,0 +1,68 @@
+name: Release
+
+# Only tags starting with "v" (v0.1.0, ...): tests, builds the game for
+# 64-bit and 32-bit Windows and publishes them as a GitHub release. Other pushes and pull
+# requests run nothing. Linux and macOS join once they have been played
+# (add them to the matrix: ubuntu-latest / linux-x86_64 / opensa2 /
+# native, macos-latest / macos-aarch64 / opensa2 / native).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x86_64, exe: opensa2.exe, target: native }
+          # For older 32-bit Windows.
+          - { os: windows-latest, name: windows-x86, exe: opensa2.exe, target: x86-windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Linux graphics headers (sokol)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl-dev libasound2-dev
+      - name: Unit tests
+        run: zig build test --summary all
+      # ReleaseSafe: optimised, and a bug stops with a stack trace that
+      # players can report.
+      - name: Build
+        run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.target }} -Dversion=${{ github.ref_name }}
+      - name: Package
+        shell: bash
+        run: |
+          name="opensa2-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          mkdir "$name"
+          cp "zig-out/bin/${{ matrix.exe }}" README.md LICENSE "$name/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            zip -qr "$name.zip" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: opensa2-*.zip
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

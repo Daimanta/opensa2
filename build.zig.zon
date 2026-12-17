@@ -1,0 +1,19 @@
+.{
+    .name = .opensa2,
+    .version = "0.0.0",
+    .fingerprint = 0x831d4bd1e9f27f27, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .sokol = .{
+            .url = "git+https://github.com/floooh/sokol-zig.git#f214f24cd47ea85fa145396f88bede68faf576e9",
+            .hash = "sokol-0.1.0-pb1HK2NTRADQpUxzagpDvXm0naXWFFnIpfdmMlC-Bq-1",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tools",
+        "README.md",
+    },
+}

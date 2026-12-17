@@ -1,0 +1,14 @@
+zig-out/
+.zig-cache/
+zig-cache/
+
+# Output generated from your own copy of the game (symbol dumps, extracted
+# assets, inventories). Never commit this: it is derived from Activision's
+# files and is not ours to redistribute.
+research/
+
+# IDE settings (JetBrains)
+.idea/
+
+# Zig 0.17 project-local package cache
+zig-pkg/

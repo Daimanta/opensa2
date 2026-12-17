@@ -1,0 +1,3 @@
+# Keep LF everywhere so builds and diffs match across Windows/Linux/macOS.
+* text=auto eol=lf
+*.png binary
