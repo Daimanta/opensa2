@@ -1,10 +1,9 @@
 name: Release
 
 # Only tags starting with "v" (v0.1.0, ...): tests, builds the game for
-# 64-bit and 32-bit Windows and publishes them as a GitHub release. Other pushes and pull
-# requests run nothing. Linux and macOS join once they have been played
-# (add them to the matrix: ubuntu-latest / linux-x86_64 / opensa2 /
-# x86_64-linux, macos-latest / macos-aarch64 / opensa2 / aarch64-macos).
+# 64-bit and 32-bit Windows, 64-bit Linux and macOS (Apple Silicon) and
+# publishes them as a GitHub release. Other pushes and pull requests run
+# nothing.
 on:
   push:
     tags:
@@ -26,6 +25,13 @@ jobs:
           - { os: windows-latest, name: windows-x86_64, exe: opensa2.exe, target: x86_64-windows }
           # For older 32-bit Windows.
           - { os: windows-latest, name: windows-x86, exe: opensa2.exe, target: x86-windows }
+          # Linux and macOS build for the runner's own OS ("native") so that
+          # Zig finds the system libraries sokol links (X11, GL, PulseAudio;
+          # Cocoa, Metal); an explicit target is a cross-compile and finds
+          # none. -Dcpu=baseline in the build step keeps the CPU generic.
+          # The Linux binary needs at least the runner's glibc version.
+          - { os: ubuntu-latest, name: linux-x86_64, exe: opensa2, target: native }
+          - { os: macos-latest, name: macos-aarch64, exe: opensa2, target: native }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,16 +40,19 @@ jobs:
           version: 0.17.1
       - name: Linux graphics headers (sokol)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxi-dev libxcursor-dev libgl-dev libpulse-dev
       - name: Unit tests
         run: zig build test --summary all
       # ReleaseSafe: optimised, and a bug stops with a stack trace that
       # players can report.
+      # -Dcpu=baseline: any processor of the target's architecture, not the
+      # build machine's (an explicit target already implies it; "native"
+      # does not).
       # bash, not the Windows runners' default PowerShell: PowerShell splits
       # an argument like -Dversion=v0.1.0 at its first dot.
       - name: Build
         shell: bash
-        run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.target }} "-Dversion=${{ github.ref_name }}"
+        run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.target }} -Dcpu=baseline "-Dversion=${{ github.ref_name }}"
       - name: Package
         shell: bash
         run: |
