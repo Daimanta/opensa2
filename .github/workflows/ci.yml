@@ -36,8 +36,11 @@ jobs:
         run: zig build test --summary all
       # ReleaseSafe: optimised, and a bug stops with a stack trace that
       # players can report.
+      # bash, not the Windows runners' default PowerShell: PowerShell splits
+      # an argument like -Dversion=v0.1.0 at its first dot.
       - name: Build
-        run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.target }} -Dversion=${{ github.ref_name }}
+        shell: bash
+        run: zig build -Doptimize=ReleaseSafe -Dtarget=${{ matrix.target }} "-Dversion=${{ github.ref_name }}"
       - name: Package
         shell: bash
         run: |
