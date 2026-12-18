@@ -17,6 +17,11 @@ const exchange_rate = World.exchange_rate;
 const distance = World.distance;
 const nearest = World.nearest;
 const radiusOf = World.radiusOf;
+const shipRadius = World.shipRadius;
+const startSpline = World.startSpline;
+const followSpline = World.followSpline;
+const repairLineDir = World.repairLineDir;
+const leaveDock = World.leaveDock;
 
 pub fn isTradingStation(e: *const Entity) bool {
     return e.alive and e.complete() and if (e.object_type) |t| t.kind == .trading_station else false;
@@ -236,17 +241,38 @@ pub fn updateTrade(self: *World, e: *Entity) void {
                 e.trade_leg = .off;
                 return;
             }) else goal;
-            const reach = radiusOf(there) + radiusOf(e) + 100;
-            if (distance(e.position, there.position) > reach) {
-                if (e.goal == null or distance(e.goal.?, there.position) > 60) {
-                    self.setGoal(e, there.position);
-                    e.self_goal = true;
-                }
-                return;
+            // CargoShipProcess::Trade (0x42c6d0) gives the ship the same
+            // docking command a freighter gets: into the station's
+            // MiningQueueManager, along its line and into the dock.
+            if (e.dock != there.id) {
+                e.dock = there.id;
+                e.dock_stage = 0;
             }
-            self.clearGoal(e);
-            e.speed = 0;
-            e.trade_leg = if (e.trade_leg == .to_start) .loading else .unloading;
+            const d = self.unloadDock(there);
+            switch (e.dock_stage) {
+                0 => {
+                    const spot = self.repairQueueSpot(there, d, e);
+                    const near = @max(4 * shipRadius(e), 150);
+                    if (distance(e.position, spot) > near) {
+                        if (e.goal == null or distance(e.goal.?, spot) > 30) {
+                            self.setGoal(e, spot);
+                            e.self_goal = true;
+                        }
+                        return;
+                    }
+                    self.clearGoal(e);
+                    e.repair_since = self.tick;
+                    e.dock_stage = 1;
+                    startSpline(e, spot, repairLineDir(there, d));
+                },
+                1 => {
+                    if (followSpline(e)) e.dock_stage = 2;
+                },
+                else => if (self.slideInLine(there, d, e)) {
+                    e.trade_leg = if (e.trade_leg == .to_start) .loading else .unloading;
+                    self.playAnim(there, .loop);
+                },
+            }
         },
         .loading => {
             const s = start orelse {
@@ -273,8 +299,12 @@ pub fn updateTrade(self: *World, e: *Entity) void {
                 stock.* -= n;
             } else e.trade_from = s.id;
             e.trade_amount += n;
-            // Full, or the stock has run dry with something aboard.
-            if (e.trade_amount >= t.trade_capacity or (n <= 0 and e.trade_amount > 0)) e.trade_leg = .to_goal;
+            // Full, or the stock has run dry with something aboard: out
+            // of the dock and on to the goal.
+            if (e.trade_amount >= t.trade_capacity or (n <= 0 and e.trade_amount > 0)) {
+                e.trade_leg = .to_goal;
+                undock(self, s, e);
+            }
         },
         .unloading => {
             const rate = (if (goal.object_type) |gt| gt.cargo_transfer_rate else 50) * dt;
@@ -300,7 +330,16 @@ pub fn updateTrade(self: *World, e: *Entity) void {
             if (e.trade_amount <= 0) {
                 e.trade_amount = 0;
                 e.trade_leg = if (start != null) .to_start else .off;
+                undock(self, goal, e);
             }
         },
     }
+}
+
+/// Out of a station's dock through its output queue, as a freighter
+/// leaves (the station's docking animation stops).
+fn undock(self: *World, st: *Entity, e: *Entity) void {
+    leaveDock(st, self.unloadDock(st), e);
+    e.dock = null;
+    st.anim = .{};
 }

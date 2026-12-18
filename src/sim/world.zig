@@ -4112,7 +4112,17 @@ test "trading: resources delivered count as traded; goods pay latinum by distanc
     w.teams[2].latinum = 0;
     w.setTradeCargo(c, .latinum);
     w.orderTrade(c, theirs);
-    for (0..60 * tick_rate) |_| w.step();
+    // It unloads in the station's dock, as a freighter does, not beside it.
+    var docked = false;
+    for (0..60 * tick_rate) |_| {
+        w.step();
+        const e = w.get(c).?;
+        if (e.trade_leg == .unloading) {
+            try testing.expect(World.distance(e.position, w.unloadDock(w.get(theirs).?).at) < 1);
+            docked = true;
+        }
+    }
+    try testing.expect(docked);
     // All 300 latinum went over (the stock ran dry at 300).
     try testing.expectApproxEqAbs(@as(f32, 300), w.traded[1][2][@backingInt(TradeCargo.latinum)], 1);
     try testing.expectApproxEqAbs(@as(f32, 300), w.teams[2].latinum, 1);

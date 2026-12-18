@@ -197,7 +197,7 @@ pub fn activeMiner(self: *const World, moon: *const Entity) u32 {
 
 pub fn updateMining(self: *World, e: *Entity) void {
     // Out of a station's unloading line once it has other things to do.
-    if (e.duty != .repair and e.duty != .wormhole and e.mine_state != .to_dock and e.mine_state != .unloading) e.dock_stage = 0;
+    if (e.duty != .repair and e.duty != .wormhole and e.mine_state != .to_dock and e.mine_state != .unloading and e.trade_leg == .off) e.dock_stage = 0;
     if (e.mine_state == .off) return;
     const miner = (e.object_type orelse return).miner orelse return;
     switch (e.mine_state) {

@@ -168,7 +168,9 @@ pub fn repairLineAhead(self: *const World, f: *const Entity, e: *const Entity) s
 /// line (a freighter docking at it).
 pub fn inLine(o: *const Entity, f: u32, repair: bool) bool {
     if (o.duty == .repair) return repair and o.duty_target == f;
-    return !repair and o.dock == f and (o.mine_state == .to_dock or o.mine_state == .unloading);
+    // Freighters unloading, and cargo ships docking to trade.
+    const trading = o.trade_leg != .off and o.dock_stage > 0;
+    return !repair and o.dock == f and (o.mine_state == .to_dock or o.mine_state == .unloading or trading);
 }
 
 /// Entity::SetAnimationFlags + TriggerAnimation: plays `mode` from now.

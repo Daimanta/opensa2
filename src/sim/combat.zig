@@ -220,7 +220,7 @@ pub fn targetReach(self: *World, e: *const Entity) ?struct { centre: [3]f32, rad
 /// Ships go after targets they picked themselves (red alert, hunters,
 /// guards) and, with nothing to do, return to their post.
 pub fn pursue(self: *World, e: *Entity) void {
-    if (!e.movement.canMove() or e.attack_ordered or e.job != null or e.mine_state != .off) return;
+    if (!e.movement.canMove() or e.attack_ordered or e.job != null or e.mine_state != .off or e.trade_leg != .off) return;
     // Orders that move the ship themselves keep it (the original's
     // CraftProcess does nothing else for them; weapons still fire at
     // what is in reach).
