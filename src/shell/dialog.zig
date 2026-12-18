@@ -1,12 +1,18 @@
-//! Native message boxes and the folder picker for finding the player's
-//! Armada II install (Windows only; elsewhere they do nothing and the
-//! console message is all there is).
+//! Message boxes and the folder picker for finding the player's Armada II
+//! install. Windows: the system's own (MessageBoxW, SHBrowseForFolderW).
+//! Linux: zenity, else kdialog. macOS: osascript. Without any of them the
+//! console message is all there is. Elsewhere than Windows `io` must be
+//! set first (startup does).
 
 const std = @import("std");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 
 const windows = builtin.os.tag == .windows;
+const macos = builtin.os.tag.isDarwin();
+
+/// For running zenity, kdialog or osascript (not needed on Windows).
+pub var io: ?std.Io = null;
 
 const W = struct {
     const MB_OK: u32 = 0x0;
@@ -42,7 +48,7 @@ pub const Kind = enum { info, failure };
 /// Shows `text` with an OK button (and Cancel with `ask`); true for OK.
 /// Without a native dialog: false when asking, true otherwise.
 pub fn message(gpa: Allocator, text: []const u8, kind: Kind, ask: bool) bool {
-    if (!windows) return !ask;
+    if (!windows) return toolMessage(gpa, text, kind, ask) orelse !ask;
     const t = std.unicode.utf8ToUtf16LeAllocZ(gpa, text) catch return !ask;
     defer gpa.free(t);
     const icon = if (kind == .failure) W.MB_ICONERROR else W.MB_ICONINFORMATION;
@@ -53,7 +59,7 @@ pub fn message(gpa: Allocator, text: []const u8, kind: Kind, ask: bool) bool {
 /// Lets the player choose a folder: its path (UTF-8, in `gpa`), or null
 /// when cancelled or without a native dialog.
 pub fn pickFolder(gpa: Allocator, title: []const u8) ?[]u8 {
-    if (!windows) return null;
+    if (!windows) return toolPickFolder(gpa, title);
     // The new-style dialog needs COM, apartment-threaded.
     _ = W.CoInitializeEx(null, 0x2);
     const t = std.unicode.utf8ToUtf16LeAllocZ(gpa, title) catch return null;
@@ -66,4 +72,67 @@ pub fn pickFolder(gpa: Allocator, title: []const u8) ?[]u8 {
     if (W.SHGetPathFromIDListW(list, &path) == 0) return null;
     const n = std.mem.indexOfScalar(u16, &path, 0) orelse return null;
     return std.unicode.utf16LeToUtf8Alloc(gpa, path[0..n]) catch null;
+}
+
+// ------------------------------------------------------------ Linux, macOS
+
+/// Runs `argv`; its exit code (0: OK or chosen) and what it printed, or
+/// null when it could not be run (not installed).
+fn runTool(gpa: Allocator, argv: []const []const u8) ?struct { ok: bool, out: []u8 } {
+    const i = io orelse return null;
+    const r = std.process.run(gpa, i, .{ .argv = argv, .stdout_limit = .limited(64 * 1024), .stderr_limit = .limited(64 * 1024) }) catch return null;
+    gpa.free(r.stderr);
+    const ok = switch (r.term) {
+        .exited => |c| c == 0,
+        else => false,
+    };
+    // zenity and kdialog exit with 255 or so when there is no display.
+    return .{ .ok = ok, .out = r.stdout };
+}
+
+/// The message with the desktop's tool; null without one.
+fn toolMessage(gpa: Allocator, text: []const u8, kind: Kind, ask: bool) ?bool {
+    if (macos) {
+        // The text goes in as an argument, so nothing needs escaping.
+        const script = if (ask)
+            \\on run argv
+            \\  display dialog (item 1 of argv) with title "OpenSA2" buttons {"Cancel", "OK"} default button "OK"
+            \\end run
+        else
+            \\on run argv
+            \\  display dialog (item 1 of argv) with title "OpenSA2" buttons {"OK"} default button "OK"
+            \\end run
+        ;
+        const r = runTool(gpa, &.{ "osascript", "-e", script, text }) orelse return null;
+        gpa.free(r.out);
+        return r.ok;
+    }
+    const zenity_kind = if (ask) "--question" else if (kind == .failure) "--error" else "--info";
+    if (runTool(gpa, &.{ "zenity", zenity_kind, "--title=OpenSA2", "--width=500", "--text", text })) |r| {
+        gpa.free(r.out);
+        return r.ok;
+    }
+    const kdialog_kind = if (ask) "--yesno" else if (kind == .failure) "--error" else "--msgbox";
+    if (runTool(gpa, &.{ "kdialog", "--title", "OpenSA2", kdialog_kind, text })) |r| {
+        gpa.free(r.out);
+        return r.ok;
+    }
+    return null;
+}
+
+/// A folder chosen with the desktop's tool (its path in `gpa`), or null.
+fn toolPickFolder(gpa: Allocator, title: []const u8) ?[]u8 {
+    const r = if (macos)
+        runTool(gpa, &.{ "osascript", "-e", "on run argv\nreturn POSIX path of (choose folder with prompt (item 1 of argv))\nend run", title })
+    else
+        runTool(gpa, &.{ "zenity", "--file-selection", "--directory", "--title", title }) orelse
+            runTool(gpa, &.{ "kdialog", "--title", title, "--getexistingdirectory", "." });
+    const got = r orelse return null;
+    defer gpa.free(got.out);
+    if (!got.ok) return null;
+    var path = std.mem.trim(u8, got.out, " \t\r\n");
+    // osascript ends a folder with "/".
+    if (path.len > 1 and path[path.len - 1] == '/') path = path[0 .. path.len - 1];
+    if (path.len == 0) return null;
+    return gpa.dupe(u8, path) catch null;
 }

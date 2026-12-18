@@ -57,7 +57,11 @@ pub fn findInstall(io: std.Io, gpa: std.mem.Allocator, arena: std.mem.Allocator,
         \\No install was found in OpenSA2's own folder or in the usual places. Choose the folder Armada II is installed in (the one holding Armada2.exe).
         \\
         \\You can also put OpenSA2 in the game's folder, start it with --data <folder>, or set OPENSA2_DATA.
-    ;
+    ++ (if (@import("builtin").os.tag == .windows) "" else
+        \\
+        \\
+        \\On Linux and macOS the game is usually installed with Wine: look in the Wine prefix's drive_c folder.
+    );
     if (!armada.dialog.message(gpa, intro, .info, true))
         fail("{s}", .{armada.install.explain(first_err)});
     while (true) {
@@ -82,6 +86,8 @@ pub fn findInstall(io: std.Io, gpa: std.mem.Allocator, arena: std.mem.Allocator,
 /// own folder, and runs the window until it closes.
 pub fn start(init: std.process.Init, data_path: ?[]const u8, no_intro: bool) !void {
     const io = init.io;
+    // The dialogs run zenity, kdialog or osascript outside Windows.
+    armada.dialog.io = io;
     var install = findInstall(io, init.gpa, init.arena.allocator(), data_path, init.environ_map);
     defer install.close(io);
     var bitmaps = armada.files.openDir(io, install.dir, "bitmaps") catch

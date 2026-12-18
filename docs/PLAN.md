@@ -61,9 +61,11 @@ hash that must be the same twice (and before and after a refactor);
 20`) must reach the same DIGEST as running straight to 40 s.
 
 **Open, roughly in order:**
-- Linux and macOS: release builds exist, nobody has played them; the
-  install picker and error dialogs are Windows only (elsewhere: put
-  opensa2 in the game folder, `--data`, or `OPENSA2_DATA`).
+- Linux and macOS: release builds exist, nobody has played them. The
+  install picker and error dialogs use zenity or kdialog (Linux) and
+  osascript (macOS), untested; without them the message goes to the
+  console (then: put opensa2 in the game folder, `--data`, or
+  `OPENSA2_DATA`).
 - The 32-bit Windows build is only tested on 64-bit Windows.
 - Original AI: the Medium Borg stall on mp04pie as in the original
   (lost scout from the upper left, no room for the yard in the lower
