@@ -4,25 +4,80 @@ The plan for an open-source reimplementation of Star Trek: Armada II in Zig
 that runs the original game data natively on modern Windows, Linux and macOS.
 Checkboxes track progress; findings that change the plan get written here.
 
-## 0. Where things stand (December 2026)
+## 0. Where things stand (18 December 2026)
 
-- **Playable.** `opensa2` runs the original shell (main menu, options,
-  single player, instant action setup, save/load, Admiral's Log) and the
-  game: instant action against the original's computer players (AIP
-  build plans, strategic map, fleets) and all 36 campaign missions, whose
-  own scripts run in a built-in x86 interpreter on any host. Interface,
-  hotkeys, sound, music, voice-overs and Bink cutscenes come from the
-  install.
-- **Done in depth:** economy and construction, tech tree, research,
-  crew, officers, trading, colonisation, special weapons, nebulae,
-  wormholes, warp, fog of war, the race HUDs (widescreen too), damage and
-  shields (Craft::DamageAlloc), weapon firing, the craft death sequence,
-  shipyard output, repair, unloading and wormhole queues.
-- **Open, in order:** ship behaviour
-  in combat (targeting, chasing, retreat); research upgrades' effects
-  (team shield/weapon/speed modifiers); the remaining combat visuals
-  (phaser flare, ordnance lights); multiplayer (not started); macOS and
-  Linux visual checks.
+This section is the project's status; the phases below record how it got
+there. Read it first.
+
+**Released.** Public on GitHub since 17 December 2026 (tags v0.1.0,
+v0.1.1, v0.1.2, v0.2.0-rc0). A `v*` tag runs `.github/workflows/ci.yml`:
+tests, then ReleaseSafe builds published as a GitHub release (Windows
+x86-64 and x86; Linux x86-64 and macOS aarch64 added in v0.2.0-rc0 and
+not yet played). Builds use a baseline CPU (`-Dcpu=baseline`, explicit
+targets): `native` produced AVX-512 code that crashed older processors
+(fixed in v0.1.2). The main menu shows the version and commit
+(`-Dversion`, the git hash from build.zig).
+
+**Playable on Windows.** `opensa2` finds the player's own install (or
+asks for its folder and remembers it), plays the intro, and runs the
+original shell: main menu, options, single player, instant action setup,
+save/load, Admiral's Log, technology tree, credits. All 36 campaign
+missions run with their own scripts (the mission DLLs in a built-in x86
+interpreter, any host). Instant action plays against computer players:
+the original's (AIP build lists and strategies, strategic map, goals,
+fleets, scouts) or "(OpenSA2)" ones, our own departures where the
+original stalls (docs/re/ai.md, "OpenSA2 computer players"). Interface,
+hotkeys, fonts, sound, music, voice-overs and Bink cutscenes come from
+the install.
+
+**In depth, following the original:** economy (mining, freighters,
+planet mining, Borg collectors on planets, trading, recycling), tech
+tree and research upgrades (TeamUpgrades), construction and placement
+(Species 8472 embryos too), crew, officers, boarding and transporters,
+colonisation, special weapons (detectors passive), nebulae, wormholes,
+warp, fog of war, formations, repair and docking queues, combat (weapon
+firing, DamageAlloc, shields and hit flashes, systems, the death
+sequence and explosions), the race HUDs (widescreen too), selection
+look, info bar, tooltips, minimap, instant action handicaps and
+multipliers.
+
+**Saves** are JSON (src/shell/jsonsave.zig, format version 56 and up):
+fields keyed by name, missing ones defaulted; changes of meaning get a
+migration step (savefile.steps). Older binary development saves are
+refused with a message. A loaded game continues bit for bit.
+
+**Code layout** (December refactor): src/main.zig only reads the
+command line; the game is src/app/ (screen stack over a shared screen
+interface, src/frontend/screen.zig); missions run in the play module
+(src/play/, interface in play/root.zig); World's methods are split by
+topic under src/sim/. See section 4 and docs/DEVELOPING.md.
+
+**How to check a change.** `zig build test` (240 unit tests, no game
+data). With an install: `simrun --ai-all --players
+federation:1,klingon:2,romulan:3,borg:4 mp04pie 1500` prints a state
+hash that must be the same twice (and before and after a refactor);
+`missioninfo --load a2_fed01 --seconds 60` prints a DIGEST; saving at 20 s
+(`--save-at 20 --save-file f`) and loading (`--load-file f --seconds
+20`) must reach the same DIGEST as running straight to 40 s.
+
+**Open, roughly in order:**
+- Linux and macOS: release builds exist, nobody has played them; the
+  install picker and error dialogs are Windows only (elsewhere: put
+  opensa2 in the game folder, `--data`, or `OPENSA2_DATA`).
+- The 32-bit Windows build is only tested on 64-bit Windows.
+- Original AI: the Medium Borg stall on mp04pie as in the original
+  (lost scout from the upper left, no room for the yard in the lower
+  left); faithful, left as is. Pretest_Bid excludes fewer unit kinds than
+  the original (construction ships, freighters, cargo ships, special
+  forces, queued ships). OpenSA2 Borg on mp04pie run short of crew late.
+- Gameplay: shockwave damage to craft; wormhole DisableTimer; edge cases
+  of AttackMainEnemyBase, SetCommandWhatWhoWhereVO, GetNearestShipyard;
+  starbase repair placement path; the meaning of `maxCrewGain`
+  (lifetime production is the current model).
+- Looks and sound: weapon-fire animations, docking sounds, selection
+  blink, the shockwave's textured ring and fadeFactor, phaser flare and
+  ordnance lights.
+- Multiplayer: not started (the menu button says so).
 
 The sections below record how we got here.
 
@@ -94,18 +149,31 @@ Established by inspecting a 1.2-patched install with `a2dump` and `map2json`:
 
 ```
 src/
+  main.zig          the game's entry point (command line only; nothing
+                    imports it)
+  app/              the game: startup, window callbacks, main menu,
+                    videos, the screen stack, missions, saves, input
+  frontend/         the shell's screens (setup, options, single player,
+                    save/load, Admiral's Log, tech tree, credits)
+  play/             module "play": a map, mission or game running in a
+                    window (the game embeds it; mapview runs it alone)
   root.zig          engine library, module "armada"
   install.zig       locating the game install
+  files.zig         reading the install's files whatever their case
   formats/          one file per data format (sniff, odf, cfg, sod, bzn, ...)
+  assets/           models, textures, sprites, team colours
+  sim/              deterministic simulation: World (world.zig) and its
+                    methods by topic (combat, mining, orders, ...), AI
+  script/           mission DLLs: loader, x86 interpreter, ScriptInterface
+  shell/            settings, progress, user folder, saves (JSON)
+  render/           renderer, UI, HUD, audio, Bink movies
   re/               reverse-engineering helpers (map file, demangler)
-  sim/              (phase 3) deterministic simulation
-  render/           (phase 2) renderer
-  ui/  script/  net/
-  tools/            the programs: opensa2, mapview, sodview, missioninfo, ...
+  tools/            mapview, sodview, simrun, missioninfo, a2dump, ...
 docs/
-  PLAN.md           this file
+  PLAN.md           this file (section 0: status)
+  DEVELOPING.md     building, debug commands, tools, layout
   formats/          one note per format
-  re/               reverse-engineering workflow
+  re/               reverse-engineering notes, one per subsystem
 ```
 
 ## 5. Phases
@@ -116,8 +184,6 @@ docs/
 - [x] Install discovery (`--data`, `OPENSA2_DATA`, the executable's folder, default locations)
 - [x] `a2dump`: inventory and format identification of the whole install
 - [x] `map2json`: symbol index, module and class summary from `armada2.map`
-- [ ] Ghidra project with `Armada2.pdb`; class layouts of `GameObject`,
-      `Craft`, `Weapon`, `ScriptInterfaceImp` (manual, see docs/re)
 - [x] Choose a license: GPL-3.0-or-later (LICENSE)
 
 ### Phase 1: formats (done)
@@ -225,14 +291,14 @@ Exit criterion: every ship and every shipped map renders recognisably.
 
 ### Phase 3: simulation core
 
-- [~] Entity system built from the ODF class hierarchy (Craft, Shipyard,
+- [x] Entity system built from the ODF class hierarchy (Craft, Shipyard,
       Freighter, Weapon, Ordnance, ...). Started: `src/sim/types.zig` reads
       kind (from `ship = 1` / `classLabel`), unit name, race, ship class,
       costs, build time, `maxHealth`, shield rate, special energy,
       subsystem hit points, weapon count and movement; mapview shows them
       for a selected object, simrun counts objects per kind. Open: whether
       `maxHealth` is shields or hull (ODF comments say shields).
-- [~] Movement, avoidance, pathfinding (`Path_Planner`, `QuadGrid`, A*),
+- [x] Movement, avoidance, pathfinding (`Path_Planner`, `QuadGrid`, A*),
       formations. Started (`src/sim/nav.zig`): obstacles from planets and
       asteroids (model radius from the SOD), asteroid fields
       (`fieldRadius`), black holes (`EventRadius`); A* on a 100-unit grid
@@ -241,8 +307,8 @@ Exit criterion: every ship and every shipped map renders recognisably.
       inside no-warp zones (planets x5 radius, black hole `GravityRadius`,
       nebula `effectRadius`: an assumption). Open: stations as obstacles,
       formations, the original's smooth physics, nebula effects.
-- [~] Combat: weapons, ordnance, shields, subsystems, crew, boarding.
-      Now (December 2026), from the original's code (docs/re/weapons.md):
+- [x] Combat: weapons, ordnance, shields, subsystems, crew, boarding.
+      Done (December 2026; see section 0 for what is still open), from the original's code (docs/re/weapons.md):
       one ordnance per firing from the best hardpoint, shot delay with
       5% jitter, one-sided damage variance, hit chances by target class
       and speed; Craft::DamageAlloc's shield absorption
@@ -272,7 +338,7 @@ Exit criterion: every ship and every shipped map renders recognisably.
       assimilation, wormholes, ...) are listed but not implemented yet.
       Nebula effects (`disable*`, `damageValue`, metaphasic recharge,
       `hideContents`) apply to ships inside `effectRadius`.
-- [~] Resources (dilithium, latinum, metal, biomatter, officers), tech tree,
+- [x] Resources (dilithium, latinum, metal, biomatter, officers), tech tree,
       build queues, special weapons. Started: team resources (starting
       values from RTS_CFG.h), build queues at builders (`buildItemN`, cost
       paid up front, refund on cancel, `buildTime`), freighters mining
@@ -313,32 +379,34 @@ Exit criterion: every ship and every shipped map renders recognisably.
 Exit criterion: a headless skirmish produces bit-identical hashes across
 runs and operating systems.
 
-### Phase 4: playable skirmish ← current
+### Phase 4: playable skirmish (done; release and polish now, section 0)
 
-- [~] RTS camera, selection, orders, command bar, HUD, minimap.
-      Started (`src/render/hud.zig`, mapview): the race's interface panels
+- [x] RTS camera, selection, orders, command bar, HUD, minimap.
+      Done, including the game's FontFinal sprite fonts. First pass (`src/render/hud.zig`, mapview): the race's interface panels
       from misc/gui_<race>.cfg + Sprites/gui_<race>.spr on a 1600x1200
       virtual screen (resource bar with values, minimap with team dots and
       click-to-move camera, info panel with the selected unit, build and
       special weapon buttons, button panel), box selection, health bars over
       selected units. Text uses sokol's debug font (the game's FontFinal
       sprite fonts are not used yet).
-- [~] Audio: effects, positional sound, music, voice-over; Bink cutscenes.
-      Started (`src/render/audio.zig`): PCM WAV clips from sounds/ mixed in
+- [x] Audio: effects, positional sound, music, voice-over; Bink cutscenes.
+      Done (announcements, voices, Bink in missions and the shell). First pass (`src/render/audio.zig`): PCM WAV clips from sounds/ mixed in
       software and pushed to sokol-audio; weapon `fireSound`, explosion
       `explSound` (gain by distance from the camera focus, pan by screen
       position), unit voices from events.dat (`eventSelect`/`eventMove`/
       `eventAttack`, race-filtered), race music (`multiPlayerMusic` /
       `singlePlayerMusic`). Bink cutscenes not yet.
-- [~] Skirmish AI from `.aip` and the `AI/` folder. Started: a simple
+- [x] Skirmish AI from `.aip` and the `AI/` folder: the original's AI
+      (AIPs, strategic map, goals, fleets; docs/re/ai.md) plus the
+      "(OpenSA2)" computer players. First pass, replaced: a simple
       deterministic opponent in the sim (`src/sim/ai.zig`; players 2.. in
       a skirmish): construction ship, mining station by the nearest moon,
       3 freighters per station, shipyard, orbital facility when metal runs
       low, warships it can afford and build, attack waves of 4 growing to
       15. The original's AIPs and neural nets are not used yet.
       `simrun --ai-all` lets every player be a computer player.
-- [ ] Shell menus at any resolution (the original is fixed at 800×600).
-      Started: `src/main.zig` (opensa2) shows the static main menu (background,
+- [x] Shell menus at any resolution (the original is fixed at 800×600).
+      Done; first pass: `src/main.zig` (opensa2) shows the static main menu (background,
       hover/press highlights for the four panel buttons, brightened stand-ins
       for the animated Bink buttons), drawn by `src/render/ui.zig` on a
       letterboxed 800×600 virtual screen.
@@ -353,22 +421,26 @@ runs and operating systems.
       colours, start placement, starting resources (normal, lots,
       unlimited), warp, shroud and fog, game speed. Still to do: AI
       difficulty and handicaps, the weapon/build/cost multipliers, and
-      the other Advanced settings.
+      the other Advanced settings. (All done since.)
 
-- [~] Combat, technically and graphically: firing, damage resolution,
+- [x] Combat, technically and graphically: firing, damage resolution,
       shields, systems, crew, ordnance looks, hit sparks, explosions and
       debris follow the original now. Open: ships' combat behaviour
       (targeting, chasing, retreat), research upgrade modifiers, phaser
       flare and ordnance lights.
-- [~] Docking and queues (QueueManager): shipyard output (craft made at
+- [x] Docking and queues (QueueManager): shipyard output (craft made at
       the build hardpoint, sliding out) and the repair line (Hermite
       curve into line, repaired at its head, out through the output
       queue), the unloading line at mining stations and starbases, and
       the curves through wormholes done.
 
-Exit criterion: a full skirmish against the AI, start to finish.
+Exit criterion: a full skirmish against the AI, start to finish. Met.
 
 ### Phase 5: campaign scripting
+
+(Done: all 36 missions run on any host in our own x86 interpreter, which
+superseded the plan below to host the DLLs natively in a 32-bit build.
+The loader notes are kept for the record.)
 
 Started: `src/formats/pe.zig` reads the mission DLLs (PE32 headers,
 sections, exports, imports) and `src/tools/missioninfo` summarises them: 72
@@ -404,10 +476,10 @@ Open question (deferred): does a station's `maxCrewGain` mean crew
 produced over its lifetime (current model; Federation AI runs out of
 crew after ~15 minutes) or something else?
 
-- [~] Native `ScriptInterface` in Zig, modelled on `ScriptInterfaceImp`'s
+- [x] Native `ScriptInterface` in Zig, modelled on `ScriptInterfaceImp`'s
       371 methods, plus the rule runtime (`hot_int`, `timer_int`, ...):
-      the rule engine and the calls the missions use are in; remaining
-      gaps show in play.
+      every call the 36 missions make is handled (a static scan of the
+      DLLs found none left); edge cases in section 0.
 - [x] Mission DLLs on every host: our own x86 interpreter (`src/script/
       x86.zig`, `emu.zig`) runs them with a `g_pSI` backed by the Zig
       engine; all 36 missions load, run and can be saved.
@@ -417,8 +489,10 @@ crew after ~15 minutes) or something else?
 ### Phase 6: multiplayer and polish
 
 - [ ] UDP lockstep networking with relay / NAT traversal (GameSpy is gone).
-- [ ] Replays, save/load, mod folder support.
-- [ ] Widescreen and high-DPI UI, controller support.
+- [~] Replays, save/load, mod folder support. Save/load done (JSON with
+      migrations); replays and mod folders not started.
+- [~] Widescreen and high-DPI UI, controller support. Widescreen HUD and
+      high-DPI done; controllers not started.
 - [ ] Original network protocol compatibility: optional, low priority.
 
 ## 6. Risks
