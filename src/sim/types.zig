@@ -709,6 +709,9 @@ pub const ObjectType = struct {
     /// Black hole: `EventRadius` (solid) and `GravityRadius` (no warp).
     event_radius: f32 = 0,
     gravity_radius: f32 = 0,
+    /// A black hole's pull at the edge of its GravityRadius, in units a
+    /// second squared (`GravityForce`, BlackHoleClass +0x1ec, default 50).
+    gravity_force: f32 = 50,
     /// Seconds after a hit before shields recharge (`shieldDelay`).
     shield_delay: f32 = 3,
     /// Percent of the crew lost per second without life support.
@@ -1006,6 +1009,7 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
     };
     t.event_radius = obj.getFloat("EventRadius") orelse 0;
     t.gravity_radius = obj.getFloat("GravityRadius") orelse 0;
+    t.gravity_force = obj.getFloat("GravityForce") orelse t.gravity_force;
     t.life_support_loss = obj.getFloat("lifeSupportLoss") orelse 0;
     // Buildings get a "station" kind when their class label is unknown.
     if (t.kind == .other and (obj.getBool("building") orelse false)) t.kind = .station;

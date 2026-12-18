@@ -662,7 +662,20 @@ pub fn drawGameHud(m: *MapState, view_proj: math.Mat4, w: f32, h: f32) void {
     }
     hd.drawPanelWide(u, info.area, info.pieces, info_extra);
     u.anchor_count = anchors_saved;
+    // ...and what is in it (the info bar, the unit's details, the group's
+    // icons) spreads across the stretched frame with it, so it meets the
+    // corner panels on both sides instead of keeping to the 4:3 middle.
+    const info_spread: ?render.ui.Ui.Spread = if (info_extra > 0) blk: {
+        const pa = hd.rect(info.area) orelse break :blk null;
+        var kb: [24]u8 = undefined;
+        const key = std.fmt.bufPrint(&kb, "infoBlackArea_{c}", .{info.area[info.area.len - 1]}) catch break :blk null;
+        const ba = hd.rect(key) orelse render.ui.Rect{ .x = 0, .y = 0, .w = pa.w, .h = pa.h };
+        if (ba.w <= 0) break :blk null;
+        break :blk .{ .rect = pa, .centre = pa.x + ba.x + ba.w / 2, .k = (ba.w + 2 * info_extra) / ba.w };
+    } else null;
+    u.spread = info_spread;
     drawInfoBar(m, hd, u, info.area);
+    u.spread = null;
     inline for (.{ "resourcePanelArea", "minimapPanelArea", "buttonPanelArea" }) |k| if (hd.rect(k)) |r| {
         const p0 = u.toWindow(r.x, r.y);
         // The button panel reaches 50 lower with its second row out
@@ -711,6 +724,8 @@ pub fn drawGameHud(m: *MapState, view_proj: math.Mat4, w: f32, h: f32) void {
 
     // Info panel: the selected object, its build list and specials.
     if (m.selection.items.len == 0) return;
+    u.spread = info_spread;
+    defer u.spread = null;
     const panel = hd.rect(info.area) orelse return;
     const black = hd.rect("infoBlackArea_2") orelse Rect0;
     const origin = u.toWindow(panel.x + black.x + 10, panel.y + black.y + 8);

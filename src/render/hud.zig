@@ -259,9 +259,13 @@ pub const Hud = struct {
 
     /// Draws `text` with its top-left at (x, y) on the virtual screen, in
     /// the game font scaled to `size` pixels high.
-    pub fn text(self: *Hud, u: *const ui.Ui, size: f32, x: f32, y: f32, color: [4]f32, str: []const u8) void {
+    pub fn text(self: *Hud, u_in: *const ui.Ui, size: f32, x: f32, y: f32, color: [4]f32, str: []const u8) void {
         const f = self.font(size) orelse return;
         const scale = size / f.height;
+        // The whole line moves with its middle (an anchor or a spread
+        // panel), not letter by letter.
+        const pin = u_in.pinned(x + self.textWidth(size, str) / 2, y + size / 2);
+        const u = &pin;
         var pen = x;
         // `^` underlines the character after it (PrintSetString 0x62922a:
         // a line along the glyph's foot, in the text's colour).

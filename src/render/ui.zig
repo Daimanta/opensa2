@@ -67,6 +67,7 @@ pub const Ui = struct {
     /// itself is unchanged.
     anchors: [8]Anchor = undefined,
     anchor_count: usize = 0,
+    spread: ?Spread = null,
     window: [2]f32 = .{ virtual_width, virtual_height },
     /// Virtual screen size (800x600 for the shell, 1600x1200 for the
     /// in-game interface, as its `screenWidth`/`screenHeight` say).
@@ -124,6 +125,12 @@ pub const Ui = struct {
 
     pub const Anchor = struct { rect: Rect, side: enum { left, right } };
 
+    /// Wide windows: what is drawn inside `rect` moves away from the
+    /// virtual x `centre` by `k` - 1 times its distance from it (its own
+    /// size kept), so the contents of a panel stretched `k` times as
+    /// wide spread across it.
+    pub const Spread = struct { rect: Rect, centre: f32, k: f32 };
+
     pub fn setAnchors(self: *Ui, list: []const Anchor) void {
         self.anchor_count = @min(list.len, self.anchors.len);
         @memcpy(self.anchors[0..self.anchor_count], list[0..self.anchor_count]);
@@ -143,7 +150,18 @@ pub const Ui = struct {
     /// The horizontal shift (window pixels) of a virtual point.
     pub fn shiftAt(self: *const Ui, x: f32, y: f32) f32 {
         for (self.anchors[0..self.anchor_count]) |a| if (inside(a.rect, x, y)) return self.shiftOf(a);
+        if (self.spread) |sp| if (inside(sp.rect, x, y)) return (x - sp.centre) * (sp.k - 1) * self.scale;
         return 0;
+    }
+
+    /// A copy that draws everything with the shift of virtual point
+    /// (`x`, `y`): text moves as one piece, its letters kept together.
+    pub fn pinned(self: *const Ui, x: f32, y: f32) Ui {
+        var tmp = self.*;
+        tmp.offset[0] += self.shiftAt(x, y);
+        tmp.anchor_count = 0;
+        tmp.spread = null;
+        return tmp;
     }
 
     /// Virtual screen position to window pixels.
@@ -165,6 +183,11 @@ pub const Ui = struct {
         for (self.anchors[0..self.anchor_count]) |a| {
             const vx = (x - self.offset[0] - self.shiftOf(a)) / self.scale;
             if (inside(a.rect, vx, vy)) return .{ vx, vy };
+        }
+        if (self.spread) |sp| {
+            // x = offset + vx s + (vx - c)(k - 1) s, solved for vx.
+            const vx = ((x - self.offset[0]) / self.scale + sp.centre * (sp.k - 1)) / sp.k;
+            if (inside(sp.rect, vx, vy)) return .{ vx, vy };
         }
         return .{ (x - self.offset[0]) / self.scale, vy };
     }

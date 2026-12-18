@@ -10,7 +10,7 @@ const economy = @import("economy.zig");
 const Entity = world.Entity;
 const NebulaFx = world.NebulaFx;
 const ObjectType = world.ObjectType;
-const black_hole_pull = world.black_hole_pull;
+const fmath = @import("fmath.zig");
 const dt = world.dt;
 const metaphasic_rate = world.metaphasic_rate;
 const nebula_crew_loss = world.nebula_crew_loss;
@@ -229,28 +229,47 @@ pub fn updateStorms(self: *World) void {
     }
 }
 
-/// Black holes pull ships within their gravity radius towards the
-/// centre, harder the closer they are, and destroy what crosses the
-/// event radius. Stations and other fixed objects are not moved.
+/// Black holes (BlackHole::CheckGravityArea 0x4a3000): a craft within a
+/// hole's GravityRadius has GravityForce x (GravityRadius / distance)^2
+/// x dt added to its velocity, towards the centre, and the velocity is
+/// then capped at its maximum speed; what crosses the EventRadius is
+/// destroyed. Stations and other fixed objects are not moved.
+///
+/// The craft's flight control (cSmoothControl::mSimulate 0x4bcc10)
+/// reads its speed back as the velocity along its nose, steers that
+/// towards the speed it wants at its usual acceleration, rewrites the
+/// velocity as nose x speed and moves the craft along its nose only. So
+/// only the part of the pull along the craft's heading has any effect,
+/// as a change of speed its engines then correct; the sideways part is
+/// lost each frame. A craft is drawn in only when it points roughly at
+/// or away from the hole and the pull along its heading beats its
+/// engines.
 pub fn updateBlackHoles(self: *World) void {
-    for (self.entities.items) |*h| {
-        if (!h.alive) continue;
-        const ht = h.object_type orelse continue;
-        if (ht.kind != .black_hole or ht.gravity_radius <= 0) continue;
-        for (self.entities.items) |*e| {
-            if (!e.alive or e.id == h.id or !e.movement.canMove()) continue;
+    for (self.entities.items) |*e| {
+        if (!e.alive or !e.movement.canMove()) continue;
+        var acc: [2]f32 = .{ 0, 0 };
+        var caught = false;
+        for (self.entities.items) |*h| {
+            if (!h.alive or h.id == e.id) continue;
+            const ht = h.object_type orelse continue;
+            if (ht.kind != .black_hole or ht.gravity_radius <= 0) continue;
             const dx = h.position[0] - e.position[0];
             const dz = h.position[2] - e.position[2];
             const d = @sqrt(dx * dx + dz * dz);
             if (d > ht.gravity_radius) continue;
-            if (d <= ht.event_radius) {
+            if (d <= ht.event_radius or d < 1) {
                 self.destroy(e);
-                continue;
+                break;
             }
-            const k = ht.gravity_radius / @max(d, 1);
-            const pull = @min(black_hole_pull * k * k * dt, d);
-            e.position[0] += dx / d * pull;
-            e.position[2] += dz / d * pull;
+            caught = true;
+            const k = ht.gravity_radius / d;
+            const a = ht.gravity_force * k * k;
+            acc[0] += dx / d * a;
+            acc[1] += dz / d * a;
         }
+        if (!e.alive or !caught) continue;
+        const along = fmath.sin(e.heading) * acc[0] + fmath.cos(e.heading) * acc[1];
+        const max_speed = e.movement.max_speed;
+        e.speed = std.math.clamp(e.speed + along * dt, -max_speed, max_speed);
     }
 }

@@ -64,6 +64,11 @@ pub fn buildModel(key: []const u8) !?*ModelEntry {
             entry.self_destruct = explosionFor(obj.getString("selfDestruct") orelse "xselfbal");
         }
         entry.scale = obj.getFloat("scaleSOD") orelse 1;
+        // BlackHole::InitializeGeometry (0x4a2d40): the model is scaled
+        // by the class's ScaleSize (10 for the stock black hole).
+        if (std.ascii.eqlIgnoreCase(obj.getString("classLabel") orelse "", "blackhole_obj")) {
+            entry.scale *= obj.getFloat("ScaleSize") orelse 1;
+        }
         if (obj.getString("baseName")) |base| {
             if (base.len <= geometry_buf.len) geometry = std.ascii.lowerString(geometry_buf[0..base.len], base);
         }

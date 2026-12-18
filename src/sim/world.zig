@@ -445,10 +445,6 @@ pub const form_up_timeout: f32 = 15;
 /// A follower counts as in its slot within this distance (a guess).
 pub const slot_tolerance: f32 = 60;
 
-/// Black hole pull at the edge of its GravityRadius, in units a second;
-/// it grows with (GravityRadius / distance)^2 (BlackHole::
-/// CheckGravityArea's inverse-square pull; the base strength is a guess).
-pub const black_hole_pull: f32 = 20;
 
 /// A construction event for the presentation (the cinematic camera).
 pub const BuildEvent = struct {
@@ -2126,7 +2122,17 @@ fn updatePitch(e: *Entity) void {
 }
 
 fn moveEntity(e: *Entity, max_speed: f32) void {
-    const target = e.target orelse return;
+    const target = e.target orelse {
+        // Idle: any speed it was given (a black hole's pull) is braked
+        // away at its acceleration, moving it along its heading meanwhile.
+        if (e.speed != 0) {
+            const dv = e.movement.accel * e.movement.max_speed * dt;
+            e.speed = if (e.speed > 0) @max(0, e.speed - dv) else @min(0, e.speed + dv);
+            e.position[0] += fmath.sin(e.heading) * e.speed * dt;
+            e.position[2] += fmath.cos(e.heading) * e.speed * dt;
+        }
+        return;
+    };
     // Climb or descend towards the target's height at up to half speed.
     const dy = target[1] - e.position[1];
     const climb = @max(e.movement.max_speed * 0.5, 10) * dt;
@@ -3992,20 +3998,38 @@ test "priority repair: no other orders until the ship is whole" {
     try testing.expect(w.get(a).?.goal != null);
 }
 
-test "black hole: pulls ships in and destroys them at the event radius" {
+test "black hole: pulls along a ship's heading and destroys it at the event radius" {
     const hole: ObjectType = .{ .odf = "hole", .kind = .black_hole, .event_radius = 70, .gravity_radius = 450 };
     const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 100, .movement = .{ .max_speed = 100, .accel = 2, .turn_rate = 3 } };
     var w = World.init(testing.allocator, 2);
     defer w.deinit();
     _ = try w.spawn(makeEntity(&hole, 0, .{ 0, 0, 0 }, 0, "h"));
-    const near = try w.spawn(makeEntity(&ship, 1, .{ 200, 0, 0 }, 0, "n"));
-    const edge = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, 440 }, 0, "e"));
-    // The edge ship flies away and makes it out; the near one is lost.
-    w.order(edge, .{ 0, 0, 2000 });
+    // Pointing away from the hole, close in: the pull along its heading
+    // (GravityForce 50 x (450 / 150)^2 = 450 a second squared) beats its
+    // engines (accel 2 x 100), so it slides back in.
+    const backing = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, 150 }, 0, "b"));
+    // Flying away at full speed from deep in: drawn in too.
+    const fleeing = try w.spawn(makeEntity(&ship, 1, .{ -120, 0, 0 }, -std.math.pi / 2.0, "f"));
+    w.get(fleeing).?.speed = 100;
+    w.order(fleeing, .{ -3000, 0, 0 });
+    // Side on to the hole, as close: no pull along its heading, so it
+    // stays where it is.
+    const broadside = try w.spawn(makeEntity(&ship, 1, .{ 200, 0, 0 }, 0, "s"));
+    // Facing the hole further out, where the pull (50 x (450 / 350)^2 =
+    // 83) is less than its engines: it holds its place.
+    const parked = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, -350 }, 0, "p"));
+    // Near the edge, flying out: it makes it.
+    const edge = try w.spawn(makeEntity(&ship, 1, .{ 440, 0, 0 }, 0, "e"));
+    w.order(edge, .{ 2000, 0, 0 });
     for (0..30 * tick_rate) |_| w.step();
-    try testing.expect(!w.get(near).?.alive);
+    try testing.expect(!w.get(backing).?.alive);
+    try testing.expect(!w.get(fleeing).?.alive);
+    try testing.expect(w.get(broadside).?.alive);
+    try testing.expect(World.distance(w.get(broadside).?.position, .{ 200, 0, 0 }) < 1);
+    try testing.expect(w.get(parked).?.alive);
+    try testing.expect(World.distance(w.get(parked).?.position, .{ 0, 0, -350 }) < 1);
     try testing.expect(w.get(edge).?.alive);
-    try testing.expect(World.distance(w.get(edge).?.position, .{ 0, 0, 0 }) > 450);
+    try testing.expect(World.distance(w.get(edge).?.position, .{ 2000, 0, 0 }) < 5);
 }
 
 test "wormholes: a ship waits for the mouth to open and comes out at the partner" {
