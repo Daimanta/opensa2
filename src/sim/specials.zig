@@ -38,7 +38,8 @@ pub fn useSpecialAt(self: *World, id: u32, index: usize, target_id: ?u32, point:
     const list = self.specialsOf(e, &buf);
     if (index >= list.len) return error.NoSuchSpecial;
     const sp = list[index];
-    if (sp.kind == .unsupported) return error.Unsupported;
+    // Always-on specials are not fired (updateEffects applies them).
+    if (sp.kind == .unsupported or types.isPassive(sp.kind)) return error.Unsupported;
     // Weapon::IsAvailable (0x66f050): the tech tree must allow the
     // weapon (a research pod for most special weapons).
     if (!self.specialAvailable(e, sp)) return error.NotReady;
@@ -123,9 +124,6 @@ pub fn useSpecialAt(self: *World, id: u32, index: usize, target_id: ?u32, point:
                 e.attack_ordered = false;
             }
         },
-        .detect_cloak => for (self.entities.items) |*o| {
-            if (o.cloaked and o.team != e.team and distance(o.position, e.position) <= sp.value) o.revealed = @max(o.revealed, sp.duration);
-        },
         .ion_storm => {
             const at = aim.?;
             const flight = if (sp.speed > 0) distance(e.position, at) / sp.speed else 0;
@@ -188,7 +186,28 @@ pub fn useSpecialAt(self: *World, id: u32, index: usize, target_id: ?u32, point:
             }
             self.temporals.append(self.gpa, .{ .at = at, .radius = r, .life = sp.duration, .model = sp.model }) catch {};
         },
-        .unsupported => unreachable,
+        .unsupported, .detect_cloak => unreachable,
+    }
+}
+
+/// Cloak detection (always on): cloaked ships of other teams within
+/// the sensor range of `e` (its scan range, as for sight: on the ground
+/// plane, with the team's sensor upgrade) are revealed, and stay so for
+/// the detect timer after.
+fn detectCloaked(self: *World, e: *Entity) void {
+    if (!e.alive or !e.complete() or e.crewless()) return;
+    var buf: [max_specials]types.Special = undefined;
+    for (self.specialsOf(e, &buf)) |sp| {
+        if (sp.kind != .detect_cloak or !self.specialAvailable(e, sp)) continue;
+        const r = self.scanRange(e);
+        if (r <= 0) return;
+        for (self.entities.items) |*o| {
+            if (!o.alive or !o.cloaked or o.team == e.team) continue;
+            const dx = o.position[0] - e.position[0];
+            const dz = o.position[2] - e.position[2];
+            if (dx * dx + dz * dz <= r * r) o.revealed = @max(o.revealed, sp.duration);
+        }
+        return;
     }
 }
 
@@ -365,6 +384,7 @@ pub fn updateEffects(self: *World, e: *Entity) void {
         }
     }
     if (e.toggles != 0) self.updateToggles(e);
+    detectCloaked(self, e);
     if (e.push[0] != 0 or e.push[1] != 0) {
         e.position[0] += e.push[0] * dt;
         e.position[2] += e.push[1] * dt;

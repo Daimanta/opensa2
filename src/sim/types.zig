@@ -307,6 +307,12 @@ pub const Nebula = struct {
     add_to_path_planner: bool = true,
 };
 
+/// Specials that are always on: no button on the action bar, no hotkey,
+/// never fired (only cloak detection).
+pub fn isPassive(kind: SpecialKind) bool {
+    return kind == .detect_cloak;
+}
+
 pub fn isStation(kind: Kind) bool {
     return switch (kind) {
         .starbase, .shipyard, .mining, .research, .sensor, .trading_station, .station => true,
@@ -332,8 +338,11 @@ pub const SpecialKind = enum {
     /// `cloakingdevice`: toggles cloak; cloaked ships cannot fire and are
     /// not targeted unless revealed.
     cloak,
-    /// `detectcloak`: reveals cloaked enemies within `value` (the ODFs give
-    /// no radius: assumed 800, craft.odf's `rangeScan`) for `duration`.
+    /// `detectcloak`: always on (the ODFs: "Always on, has no button and
+    /// no hotkey"): cloaked enemies within the carrier's sensor range
+    /// (the ODFs give no radius of their own: its `rangeScan`, with the
+    /// team's sensor upgrade) stay revealed, and for `duration`
+    /// (`detectTimer`) after.
     detect_cloak,
     /// `ionstorm_tp`: a torpedo that leaves an ion storm (`objectName`,
     /// class `ionstorm_obj`) where it lands: everything inside its
@@ -1509,7 +1518,6 @@ fn loadSpecial(gpa: Allocator, db: *odf.Database, name: []const u8) !?Special {
         if (sp.duration == 0) sp.duration = 20;
     } else if (eq(c, "detectcloak")) {
         sp.kind = .detect_cloak;
-        sp.value = 800;
         sp.duration = obj.getFloat("detectTimer") orelse 10;
     } else if (eq(c, "blackholecreator")) {
         sp.kind = .black_hole;

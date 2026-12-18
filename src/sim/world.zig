@@ -3394,8 +3394,10 @@ test "special weapons: energy, cooldown, hold, regeneration, self destruct" {
 test "cloaking: not targeted, cannot fire, revealed by detection" {
     const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 10, .speed = 1e6 } };
     const weapons = [_]types.Weapon{gun};
-    const sp = [_]types.Special{ .{ .odf = "cloak", .kind = .cloak, .cost = 50 }, .{ .odf = "detect", .kind = .detect_cloak, .cost = 0, .value = 800, .duration = 10 } };
+    const sp = [_]types.Special{.{ .odf = "cloak", .kind = .cloak, .cost = 50 }};
+    const detect = [_]types.Special{.{ .odf = "detect", .kind = .detect_cloak, .cost = 0, .duration = 10 }};
     const ship: ObjectType = .{ .odf = "s", .kind = .ship, .max_health = 100, .max_special_energy = 100, .weapons = &weapons, .specials = &sp };
+    const scout: ObjectType = .{ .odf = "scout", .kind = .ship, .max_health = 100, .max_special_energy = 100, .range_scan = 600, .specials = &detect };
     var w = World.init(testing.allocator, 1);
     defer w.deinit();
     const a = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, 0 }, 0, "a"));
@@ -3404,7 +3406,16 @@ test "cloaking: not targeted, cannot fire, revealed by detection" {
     for (0..30) |_| w.step();
     try testing.expectEqual(@as(f32, 100), w.get(a).?.shields); // not shot at
     try testing.expect(w.get(b).?.shields == 100); // a cannot fire
-    try w.useSpecial(b, 1, null);
+    // Detection is always on: it cannot be fired, and a detector
+    // nearby reveals a.
+    const c = try w.spawn(makeEntity(&scout, 2, .{ 2000, 0, 0 }, 0, "c"));
+    try testing.expectError(error.Unsupported, w.useSpecial(c, 0, null));
+    for (0..10) |_| w.step();
+    try testing.expectEqual(@as(f32, 100), w.get(a).?.shields); // out of its scan range
+    w.get(c).?.position = .{ 650, 0, 0 }; // a 650 away: still out of it
+    for (0..10) |_| w.step();
+    try testing.expectEqual(@as(f32, 100), w.get(a).?.shields);
+    w.get(c).?.position = .{ 550, 0, 0 }; // within its 600
     for (0..10) |_| w.step();
     try testing.expect(w.get(a).?.shields < 100);
 }

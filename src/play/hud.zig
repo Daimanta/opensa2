@@ -1039,6 +1039,8 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
                 // The colony pod is the colony ship's weapon1, not a
                 // special weapon: the Colonize command stands for it.
                 if (sp.kind == .colonize) continue;
+                // Always-on specials (cloak detection) have no button.
+                if (sim.types.isPassive(sp.kind)) continue;
                 var sb: [48]u8 = undefined;
                 var it = paletteItem(buttonSprite(&sb, sp.odf), if (sp.name.len > 0) sp.name else sp.odf, .{ .special = i });
                 it.setHotkey("wc_", sp.odf);

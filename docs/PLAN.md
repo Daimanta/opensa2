@@ -267,8 +267,8 @@ Exit criterion: every ship and every shipped map renders recognisably.
       Special weapons (`special = 1`): special energy (`maxSpecialEnergy`,
       `specialEnergyRate`), cost and cooldown; implemented kinds: damaging
       ordnance, tractor/holding beams, shield disruptor, self destruct,
-      regeneration, speed boost, cloaking and cloak detection (radius 800
-      assumed). About 50 other effect classes (saucer separation,
+      regeneration, speed boost, cloaking and cloak detection (always on,
+      within the ship's scan range). About 50 other effect classes (saucer separation,
       assimilation, wormholes, ...) are listed but not implemented yet.
       Nebula effects (`disable*`, `damageValue`, metaphasic recharge,
       `hideContents`) apply to ships inside `effectRadius`.

@@ -22,6 +22,8 @@ In instant action, the computer players marked **(OpenSA2)** are our own:
 the original's AI with fixes where it gets stuck. The others behave like
 the original's.
 
+Windows is supported as an operating system. Linux and MacOS are supported experimentally.
+
 Saves are kept in `%APPDATA%\opensa2` (Windows) or
 `~/.local/share/opensa2` and carry over to later versions.
 

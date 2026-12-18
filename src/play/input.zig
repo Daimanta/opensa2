@@ -770,7 +770,7 @@ pub fn printSelected(m: *const MapState, placed_index: usize) void {
     if (slist.len > 0) {
         sdtx.print("special energy {d:.0}/{d:.0}{s}{s}:", .{ e.special_energy, t.max_special_energy, if (e.cloaked) "  CLOAKED" else "", if (e.held > 0) "  HELD" else "" });
         for (slist, 0..) |sp, i| {
-            sdtx.print(" [S+{d}] {s} ({d:.0}){s}", .{ i + 1, if (sp.name.len > 0) sp.name else sp.odf, sp.cost, if (sp.kind == .unsupported) " n/a" else if (e.special_cooldowns[i] > 0) " wait" else "" });
+            sdtx.print(" [S+{d}] {s} ({d:.0}){s}", .{ i + 1, if (sp.name.len > 0) sp.name else sp.odf, sp.cost, if (sp.kind == .unsupported) " n/a" else if (sim.types.isPassive(sp.kind)) " always on" else if (e.special_cooldowns[i] > 0) " wait" else "" });
             if (i % 3 == 2) sdtx.print("\n       ", .{});
         }
         sdtx.print("\n", .{});
