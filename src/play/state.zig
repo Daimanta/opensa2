@@ -494,8 +494,8 @@ pub const State = struct {
     /// and when the mouse came onto it, for tooltip delays.
     hover_id: u32 = 0,
     hover_since: f32 = 0,
-    /// Button tints from odf/other/button.odf: normal, mouse over.
-    button_colours: ?[2][4]f32 = null,
+    /// Button tints from odf/other/button.odf: normal, mouse over, active.
+    button_colours: ?[3][4]f32 = null,
     /// Alt held: right-click moves at warp (the game's warp order).
     alt: bool = false,
     /// Whether the system pointer is hidden for the game's cursor.

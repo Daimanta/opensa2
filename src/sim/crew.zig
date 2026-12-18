@@ -147,6 +147,9 @@ pub fn raceBoarding(self: *const World, team: i32) f32 {
 /// have), the crew is set to 0 and the craft is derelict; one being
 /// recycled (its deconstruction effect, Craft +0x234, set by
 /// BeginRecycle) is destroyed instead (DestroyShip, vtable +0xf8).
+/// A derelict's shields go to 0 (0x4c797a) and its systems are switched
+/// off, so it can be boarded at once; with no crew they do not come
+/// back (environment: no shield regeneration while crewless).
 pub fn checkDerelict(self: *World, e: *Entity) void {
     if (e.crew >= 1 or maxCrew(e) <= 0) return;
     if (beingRecycled(e)) {
@@ -154,6 +157,7 @@ pub fn checkDerelict(self: *World, e: *Entity) void {
         return;
     }
     e.crew = 0;
+    e.shields = 0;
 }
 
 pub fn maxCrew(e: *const Entity) f32 {
@@ -257,7 +261,15 @@ pub fn updateTransport(self: *World, e: *Entity) void {
 
 /// Craft::TransporterSimulate: every TRANSPORTER_DELAY a party of crew
 /// goes to `t` (in range). `.stop` when the transporter gives up.
-pub fn sendParty(self: *World, e: *Entity, t: *Entity, timer: *f32) enum { going, stop } {
+pub fn sendParty(self: *World, e: *Entity, t: *Entity, timer: *f32) PartyState {
+    const r = sendPartyStep(self, e, t, timer);
+    e.transporting = if (r == .going) t.id else 0;
+    return r;
+}
+
+const PartyState = enum { going, stop };
+
+fn sendPartyStep(self: *World, e: *Entity, t: *Entity, timer: *f32) PartyState {
     timer.* -= dt;
     if (timer.* > 0) return .going;
     timer.* = transporter_delay;
@@ -282,6 +294,7 @@ pub fn sendParty(self: *World, e: *Entity, t: *Entity, timer: *f32) enum { going
         if (move <= 0) return .stop;
         e.crew -= move;
         t.crew += move;
+        self.parties.append(self.gpa, .{ .from = e.id, .to = t.id }) catch {};
         if (drop_shields) {
             e.transport_shields_off = @max(e.transport_shields_off, transporter_delay + dt);
             e.shields = 0;
@@ -295,6 +308,7 @@ pub fn sendParty(self: *World, e: *Entity, t: *Entity, timer: *f32) enum { going
     if (strength <= 0 or self.raceBoarding(tteam) <= 0) return .stop;
     e.crew -= party;
     self.boarding.append(self.gpa, .{ .target = t.id, .team = e.team, .race = e.race(), .size = party, .strength = strength, .timer = transporter_action_delay }) catch {};
+    self.parties.append(self.gpa, .{ .from = e.id, .to = t.id }) catch {};
     // The target's shields stay down for its shieldDelay.
     if (t.object_type) |x| {
         t.shield_wait = @max(t.shield_wait, x.shield_delay);

@@ -56,6 +56,21 @@ pub const RaceCrew = struct {
     /// Species 8472 has both 0.
     can_commandeer: bool = true,
     can_be_commandeered: bool = true,
+    /// The sparkle its crafts' transporters put on both ends of a
+    /// transport (`transportSprite`, Race +0x254, default "ftransport";
+    /// Craft::StartTransport 0x4c7a90).
+    transport_sprite_buf: [32]u8 = default_transport_sprite,
+    transport_sprite_len: u8 = "ftransport".len,
+
+    pub fn transportSprite(self: *const RaceCrew) []const u8 {
+        return self.transport_sprite_buf[0..self.transport_sprite_len];
+    }
+};
+
+const default_transport_sprite: [32]u8 = blk: {
+    var b: [32]u8 = @splat(0);
+    @memcpy(b[0.."ftransport".len], "ftransport");
+    break :blk b;
 };
 
 pub fn raceCrew(gpa: std.mem.Allocator, db: *odf.Database, race_odf: []const u8) RaceCrew {
@@ -78,6 +93,10 @@ pub fn raceCrew(gpa: std.mem.Allocator, db: *odf.Database, race_odf: []const u8)
     c.can_trade = obj.getBool("canTrade") orelse c.can_trade;
     c.can_commandeer = obj.getBool("canCommandeer") orelse c.can_commandeer;
     c.can_be_commandeered = obj.getBool("canBeCommandeered") orelse c.can_be_commandeered;
+    if (obj.getString("transportSprite")) |s| if (s.len > 0 and s.len <= c.transport_sprite_buf.len) {
+        @memcpy(c.transport_sprite_buf[0..s.len], s);
+        c.transport_sprite_len = @intCast(s.len);
+    };
     return c;
 }
 

@@ -20,6 +20,7 @@ const PaletteMenu = @import("state.zig").PaletteMenu;
 const announce = @import("sound.zig").announce;
 const applyOverview = @import("camera.zig").applyOverview;
 const buildItem = @import("build.zig").buildItem;
+const activeTint = @import("tooltips.zig").activeTint;
 const buttonTint = @import("tooltips.zig").buttonTint;
 const cancelBuild = @import("build.zig").cancelBuild;
 const commGiveResource = @import("panels.zig").commGiveResource;
@@ -62,6 +63,7 @@ const toRender = @import("frame.zig").toRender;
 const tooltipDelay = @import("tooltips.zig").tooltipDelay;
 const uiString = @import("tooltips.zig").uiString;
 const useSpecial = @import("build.zig").useSpecial;
+const specialLead = @import("build.zig").specialLead;
 const voice = @import("sound.zig").voice;
 const yardGroup = @import("build.zig").yardGroup;
 
@@ -101,10 +103,9 @@ pub fn hudClick(b: HudButton) void {
     switch (b.action) {
         .build => |n| buildItem(n),
         .special => |n| {
-            if (m.selection.items.len != 1) return;
-            const e = m.world.entities.items[m.placed.items[m.selection.items[0]].entity];
+            const e = specialLead(m) orelse return;
             var sbuf: [sim.max_specials]sim.types.Special = undefined;
-            const list = m.world.specialsOf(&e, &sbuf);
+            const list = m.world.specialsOf(e, &sbuf);
             if (n >= list.len) return;
             if (list[n].need_target) {
                 state.targeting = n;
@@ -1035,7 +1036,9 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
             if (builder and facility) add(items, &n, paletteItem("b_rally", "Rally point", .{ .order = .rally }));
             add(items, &n, paletteItem("b_aiMenu", "AI", .{ .order = .ai_menu }));
             var sbuf: [sim.max_specials]sim.types.Special = undefined;
-            if (single) |e| if (e.complete()) for (m.world.specialsOf(e, &sbuf), 0..) |sp, i| {
+            // The single selected object's, or those every ship of a
+            // same-type selection shares (an opensa2 addition).
+            if (specialLead(m)) |e| if (e.complete()) for (m.world.specialsOf(e, &sbuf), 0..) |sp, i| {
                 // The colony pod is the colony ship's weapon1, not a
                 // special weapon: the Colonize command stands for it.
                 if (sp.kind == .colonize) continue;
@@ -1044,8 +1047,18 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
                 var sb: [48]u8 = undefined;
                 var it = paletteItem(buttonSprite(&sb, sp.odf), if (sp.name.len > 0) sp.name else sp.odf, .{ .special = i });
                 it.setHotkey("wc_", sp.odf);
-                it.dim = sp.kind == .unsupported or e.special_energy < sp.cost or !m.world.specialAvailable(e, sp);
-                if (e.special_cooldowns[i] > 0) it.cooldown = std.math.clamp(e.special_cooldowns[i] / @max(sp.cooldown, 0.1), 0, 1);
+                // Dim when no ship could use it; the cooldown shown is the
+                // readiest ship's.
+                var ready = false;
+                var wait: f32 = std.math.floatMax(f32);
+                for (m.selection.items) |sel| {
+                    const g = &m.world.entities.items[m.placed.items[sel].entity];
+                    if (m.selection.items.len > 1 and g.object_type != e.object_type) continue;
+                    if (g.special_energy >= sp.cost and m.world.specialAvailable(g, sp)) ready = true;
+                    wait = @min(wait, g.special_cooldowns[i]);
+                }
+                it.dim = sp.kind == .unsupported or !ready;
+                if (wait > 0 and wait < std.math.floatMax(f32)) it.cooldown = std.math.clamp(wait / @max(sp.cooldown, 0.1), 0, 1);
                 add(items, &n, it);
             };
         },
@@ -1237,24 +1250,22 @@ pub fn drawPalette(m: *MapState, hd: *render.hud.Hud, u: *render.ui.Ui) void {
             hover = i;
             hover_pos = .{ dst.x, y_top };
         }
-        const lit: f32 = if (it.dim) 0.4 else if (hot) 1 else 0.85;
-        if (!hd.drawSprite(u, it.sprite(), dst, .{ lit, lit, lit, 1 })) {
-            u.fillWindow(&hd.white, wr.x, wr.y, wr.w, wr.h, .{ 0.1, 0.12, 0.3, 0.85 });
-            hd.text(u, 13, dst.x + 4, dst.y + 4, .{ lit, lit, lit, 1 }, it.label);
-        }
-        if (it.cooldown > 0) u.fillWindow(&hd.white, wr.x, wr.y, wr.w, wr.h * it.cooldown, .{ 0, 0, 0, 0.6 });
-        const pending = it.selected or switch (it.action) {
+        // A button that is on (a lit toggle such as Recrew, or an order
+        // waiting for its target) lights up: StandardButton::Render
+        // (0x50b7c0) tints it with button.odf's colorActive for button
+        // state 2, ahead of mouse over; otherwise colorMouseOver,
+        // colorNormal, or colorDisabled when it cannot be used.
+        const on = it.selected or switch (it.action) {
             .order => |o| state.pending_order == o,
             .special => |sp| state.targeting == sp,
             else => false,
         };
-        if (pending) {
-            const c: [4]f32 = .{ 0.3, 1, 0.4, 1 };
-            u.fillWindow(&hd.white, wr.x, wr.y, wr.w, 2, c);
-            u.fillWindow(&hd.white, wr.x, wr.y + wr.h - 2, wr.w, 2, c);
-            u.fillWindow(&hd.white, wr.x, wr.y, 2, wr.h, c);
-            u.fillWindow(&hd.white, wr.x + wr.w - 2, wr.y, 2, wr.h, c);
+        const tint = if (on) activeTint() else if (it.dim) disabledTint() else buttonTint(hot);
+        if (!hd.drawSprite(u, it.sprite(), dst, tint)) {
+            u.fillWindow(&hd.white, wr.x, wr.y, wr.w, wr.h, .{ 0.1, 0.12, 0.3, 0.85 });
+            hd.text(u, 13, dst.x + 4, dst.y + 4, tint, it.label);
         }
+        if (it.cooldown > 0) u.fillWindow(&hd.white, wr.x, wr.y, wr.w, wr.h * it.cooldown, .{ 0, 0, 0, 0.6 });
         addButton(wr);
     }
     // The tooltip (name, then cost) after the game's tooltip delay.

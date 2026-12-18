@@ -565,6 +565,13 @@ pub const Special = struct {
     model: []const u8 = "",
     trail_colour: u8 = 0,
     trail_time: f32 = 0,
+    /// The weapon's hardpoints (`weaponHardpoints<n>`), for visuals.
+    hardpoints: []const []const u8 = &.{},
+    /// Beam ordnance drawn by the sim's own records (the Borg colonising
+    /// beam): `Sprite`, `Radius`, `spriteDuration`.
+    sprite: []const u8 = "",
+    sprite_radius: f32 = 0,
+    sprite_duration: f32 = 0,
     /// For `.damage`: the weapon as an ordinary one.
     weapon: Weapon = .{ .odf = "" },
 };
@@ -1074,7 +1081,13 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
             if (hps.len > 0) b.hardpoint = try arena.dupe(u8, hps[0].text);
             t.mine_beam = b;
         };
-        if (try loadSpecial(gpa, db, name)) |sp| {
+        if (try loadSpecial(gpa, db, name)) |sp_const| {
+            var sp = sp_const;
+            const hk = std.fmt.bufPrint(&key_buf, "weaponHardpoints{d}", .{i}) catch unreachable;
+            const hps = obj.getList(hk);
+            const hp_names = try arena.alloc([]const u8, hps.len);
+            for (hps, hp_names) |tok, *nm| nm.* = try arena.dupe(u8, tok.text);
+            sp.hardpoints = hp_names;
             try specials.append(arena, sp);
             continue;
         }
@@ -1428,8 +1441,15 @@ fn loadSpecial(gpa: Allocator, db: *odf.Database, name: []const u8) !?Special {
                 }
             }
             if (std.ascii.eqlIgnoreCase(sp.effect_class, "colonybm")) {
+                // ColonizingBeamClass: `transferAmount` colonists over
+                // `transferTime` seconds (in `rate`), the beam shown for
+                // its `lifeSpan` (in `duration`).
                 sp.value = ord.getFloat("transferAmount") orelse 0;
-                sp.cooldown = @max(sp.cooldown, ord.getFloat("transferTime") orelse 0);
+                sp.rate = ord.getFloat("transferTime") orelse 0;
+                sp.cooldown = @max(sp.cooldown, sp.rate);
+                sp.sprite = gpa.dupe(u8, ord.getString("Sprite") orelse "") catch "";
+                sp.sprite_radius = ord.getFloat("Radius") orelse 4;
+                sp.sprite_duration = ord.getFloat("spriteDuration") orelse 0;
             }
             sp.speed = ord.getFloat("shotSpeed") orelse 0;
             // Ordnance that leaves an object behind (ion storm).

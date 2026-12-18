@@ -42,6 +42,15 @@ pub fn playWorldSounds(m: *MapState) void {
         const sp = spatial(entityPosition(m, f.shooter - 1));
         a.play(weapons[f.mount].fire_sound, sp.gain * 0.6, sp.pan);
     }
+    // Craft::TransporterSimulate (0x4c7d40): every party sent plays
+    // transprt.wav at the transporter and at its target.
+    for (m.world.parties.items) |p| {
+        for ([_]u32{ p.from, p.to }) |id| {
+            if (m.world.getConst(id) == null) continue;
+            const sp = spatial(entityPosition(m, id - 1));
+            a.play("transprt.wav", sp.gain, sp.pan);
+        }
+    }
     // SalvageProcess, on taking hold of a derelict: ComputerVoice::Say
     // (topic 0x2f, the FerengiArrives event) about it, heard by its owner.
     for (m.world.towed.items) |id| {

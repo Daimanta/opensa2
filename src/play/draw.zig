@@ -18,6 +18,7 @@ const damaged = @import("effects.zig").damaged;
 const deathOf = @import("effects.zig").deathOf;
 const drawAsteroidFields = @import("asteroids.zig").drawAsteroidFields;
 const drawBees = @import("effects.zig").drawBees;
+const billboardOf = @import("effects.zig").billboardOf;
 const drawBillboardEffect = @import("effects.zig").drawBillboardEffect;
 const drawBlackHoleFx = @import("effects.zig").drawBlackHoleFx;
 const drawBuildSites = @import("build.zig").drawBuildSites;
@@ -380,7 +381,7 @@ pub fn drawPlaced(p: *const Placed, view_proj: math.Mat4, view: math.Mat4, phase
     const mvp = math.mul(view_proj, p.matrix);
     const mv = math.mul(view, p.matrix);
     if (p.local_sprites) |*bb| state.renderer.drawBillboards(bb, mvp, mv, phase, state.time);
-    if (phase == .additive and e.billboard.len > 0) drawBillboardEffect(m, p, e.billboard, view_proj);
+    if (phase == .additive) if (billboardOf(m, e)) |name| drawBillboardEffect(m, p, name, view_proj);
     for (0..damage_groups) |g| if (damaged(e, g)) {
         if (p.damage_sprites[g]) |*bb| state.renderer.drawBillboards(bb, mvp, mv, phase, state.time);
         if (phase == .additive) if (p.damage_particles[g]) |*pt| state.renderer.drawParticles(pt, mvp, mv, state.time);

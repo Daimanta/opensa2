@@ -803,6 +803,10 @@ pub const Entity = struct {
     colony_wait: f32 = 0,
     /// Colony ships: in range and circling the planet.
     colony_circling: bool = false,
+    /// Borg colony ships: holding the pose that aims the beam at the
+    /// planet (cBorgControl::BorgServoDirectionWithPitchOffset), so the
+    /// pitch is the colonising order's, not the travel's.
+    colony_aiming: bool = false,
     /// Orbital processing facilities: the planet they extract metal from
     /// this tick (0: none), for the beam.
     extracting: u32 = 0,
@@ -829,6 +833,10 @@ pub const Entity = struct {
     priority_repair: bool = false,
     /// This tick the capture is beaming (no firing, no moving).
     beaming: bool = false,
+    /// The id of the ship or station its transporter is sending crew to
+    /// this tick, else 0. Craft::StartTransport (0x4c7a90) puts its
+    /// race's transportSprite on both ends until StopTransport.
+    transporting: u32 = 0,
     /// Seconds to the next boarding party of a capture.
     capture_timer: f32 = 0,
     /// Seconds until each weapon mount may fire again.
@@ -1019,6 +1027,24 @@ pub const Pod = struct {
     trail_time: f32 = 0,
 };
 
+/// A Borg colonising beam at work (ColonizingBeam::Simulate 0x576b50):
+/// while its ship still colonises the planet, it lands one colonist
+/// every `per` seconds (transferTime / transferAmount) until it has
+/// carried `remaining`; it shows for `life` seconds (its `lifeSpan`).
+pub const ColonyBeam = struct {
+    ship: u32,
+    planet: u32,
+    team: i32,
+    /// The ship's special that fired it (for its hardpoints and sprite).
+    special: u8,
+    per: f32,
+    accum: f32 = 0,
+    remaining: f32,
+    life: f32,
+    /// Tick it was fired (for the sprite's animation and fade).
+    tick: u64,
+};
+
 /// A recent instant hit (phaser beam), for visuals; not part of the state.
 pub const Beam = struct {
     shooter: u32,
@@ -1183,6 +1209,7 @@ pub const World = struct {
     shots: std.ArrayList(Shot) = .empty,
     shockwaves: std.ArrayList(Shockwave) = .empty,
     pods: std.ArrayList(Pod) = .empty,
+    colony_beams: std.ArrayList(ColonyBeam) = .empty,
     /// Static obstacles and the pathfinding grid (built by `buildNav`).
     nav_grid: ?nav.Grid = null,
     /// Teams whose ships may route through wormholes (the mission
@@ -1312,6 +1339,9 @@ pub const World = struct {
     groups: std.ArrayList(FormationGroup) = .empty,
     /// Weapons fired during the last step (sound only; not state).
     fired: std.ArrayList(struct { shooter: u32, mount: u8 }) = .empty,
+    /// Transporter parties sent during the last step, sender and target
+    /// ids (sound only; not state).
+    parties: std.ArrayList(struct { from: u32, to: u32 }) = .empty,
     /// Derelicts a Ferengi scavenger took hold of during the last step
     /// (presentation: the owner hears ComputerVoice's FerengiArrives).
     towed: std.ArrayList(u32) = .empty,
@@ -1411,8 +1441,10 @@ pub const World = struct {
         self.shots.deinit(self.gpa);
         self.shockwaves.deinit(self.gpa);
         self.pods.deinit(self.gpa);
+        self.colony_beams.deinit(self.gpa);
         self.beams.deinit(self.gpa);
         self.fired.deinit(self.gpa);
+        self.parties.deinit(self.gpa);
         self.towed.deinit(self.gpa);
         self.building.deinit(self.gpa);
         self.announcements.deinit(self.gpa);
@@ -1482,6 +1514,7 @@ pub const World = struct {
             }
         }
         self.fired.clearRetainingCapacity();
+        self.parties.clearRetainingCapacity();
         self.towed.clearRetainingCapacity();
         self.building.clearRetainingCapacity();
         // The host drains announcements (some come from orders between
@@ -1505,6 +1538,7 @@ pub const World = struct {
         self.updateBoarding();
         for (self.entities.items) |*e| {
             if (!e.alive) continue;
+            e.transporting = 0;
             if (e.paused > 0) {
                 e.paused -= dt;
                 e.speed = 0;
@@ -1590,6 +1624,7 @@ pub const World = struct {
         }
         self.updateShots();
         self.updatePods();
+        self.updateColonyBeams();
         self.updatePlanets();
         self.keepUnlimited();
         self.snapshotStrength();
@@ -1886,6 +1921,7 @@ pub const World = struct {
     pub const updatePlanets = colonize_mod.updatePlanets;
     pub const podsInFlight = colonize_mod.podsInFlight;
     pub const updatePods = colonize_mod.updatePods;
+    pub const updateColonyBeams = colonize_mod.updateColonyBeams;
     pub const landingScale = colonize_mod.landingScale;
     pub const landColonists = colonize_mod.landColonists;
     // crew.zig
@@ -2069,6 +2105,8 @@ const max_pitch: f32 = std.math.pi / 4.0;
 fn updatePitch(e: *Entity) void {
     const m = e.movement;
     if (!m.canMove()) return;
+    // A Borg colony ship aiming its beam holds the colonising pose.
+    if (e.colony_aiming and e.duty == .colonize) return;
     var want = m.pitch_default;
     if (e.target) |t| {
         const dy = t[1] - e.position[1];
@@ -2306,26 +2344,48 @@ test "colony ship colonises a planet with pods, then lands on it" {
     try testing.expect(w.get(other).?.duty != .colonize);
 }
 
-test "a Borg colony ship beams colonists until its energy runs short and stays" {
+test "a Borg colony ship lies along the planet's normal and beams colonists until its energy runs short" {
     var w = World.init(testing.allocator, 1);
     defer w.deinit();
     w.pop_levels = .{ 0, 300, 600, 900, 1200 };
     const planet: ObjectType = .{ .odf = "p", .kind = .planet, .max_health = 1, .radius = 200, .colonizable = true, .civ_level = 4 };
-    const beam = [_]types.Special{.{ .odf = "beam", .effect_class = "colonybm", .kind = .colonize, .cost = 100, .range = 600, .cooldown = 1, .need_target = true, .value = 100 }};
+    // gcolbeam / colbeam: every 5 s, 100 colonists over 4 s, shown 4.6 s.
+    const beam = [_]types.Special{.{ .odf = "beam", .effect_class = "colonybm", .kind = .colonize, .cost = 100, .range = 600, .cooldown = 5, .need_target = true, .value = 100, .rate = 4, .duration = 4.6 }};
     const colony: ObjectType = .{ .odf = "c", .kind = .ship, .max_health = 100, .colony_ship = true, .specials = &beam, .max_special_energy = 200, .costs = .{ .crew = 100 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
-    const p = try w.spawn(makeEntity(&planet, 0, .{ 2000, 0, 0 }, 0, "p"));
+    // The planet sits above the ships' plane.
+    const p = try w.spawn(makeEntity(&planet, 0, .{ 2000, 300, 0 }, 0, "p"));
     const c = try w.spawn(makeEntity(&colony, 3, .{ 0, 0, 0 }, 0, "c"));
     w.orderColonize(c, p);
+    var beamed = false;
+    var mid_beam: f32 = -1;
     for (0..60 * 60) |_| {
         w.step();
-        if (w.get(c).?.duty != .colonize) break;
+        const ship = w.get(c).?;
+        if (ship.duty != .colonize) break;
+        if (w.colony_beams.items.len > 0 and !beamed) {
+            beamed = true;
+            // Fired only once its up axis lies along the planet's normal.
+            const pl = w.get(p).?;
+            const d: [3]f32 = .{ ship.position[0] - pl.position[0], ship.position[1] - pl.position[1], ship.position[2] - pl.position[2] };
+            const len = @sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const up = colonize_mod.upAxis(ship.heading, ship.pitch);
+            try testing.expect((up[0] * d[0] + up[1] * d[1] + up[2] * d[2]) / len >= 0.98);
+            // The colonists arrive over the beam's time, not at once.
+            try testing.expect(pl.population < 100);
+        }
+        if (beamed and mid_beam < 0 and w.colony_beams.items.len > 0 and w.tick % 20 == 0) mid_beam = w.get(p).?.population;
     }
     const ship = w.get(c).?;
     const pl = w.get(p).?;
-    // Two beams of 100 (200 energy), then short of energy: done.
-    try testing.expect(ship.alive);
-    try testing.expectEqual(@as(f32, 200), pl.population);
+    try testing.expect(beamed);
+    try testing.expect(mid_beam > 0 and mid_beam < 100);
+    // The first beam carries its 100; the second leaves the energy short
+    // of 100, the order ends and the beam with it (the original cuts it
+    // the same way).
+    try testing.expect(pl.population >= 100 and pl.population < 120);
+    try testing.expectEqual(@as(usize, 0), w.colony_beams.items.len);
     try testing.expectEqual(@as(i32, 3), pl.colonized_by);
+    try testing.expect(ship.alive);
     try testing.expect(pl.crew > 0 and ship.crew > 0 and ship.crew + pl.crew == 100);
 }
 
@@ -3549,9 +3609,26 @@ test "transport reinforces friends and captures an enemy with its shields down; 
     w.get(friend).?.crew = 50;
     // Friends: 5 crew a second, arriving at once, until the friend is full.
     w.orderTransport(a, friend);
+    w.step();
+    // While a party goes the sender marks its target (the sparkle on
+    // both ends, Craft::StartTransport).
+    try testing.expectEqual(friend, w.get(a).?.transporting);
+    try testing.expectEqual(@as(u32, 0), w.get(friend).?.transporting);
+    // Each party sent is recorded for its sound (transprt.wav at both ends).
+    var heard = false;
+    for (0..2 * tick_rate) |_| {
+        for (w.parties.items) |p| if (p.from == a and p.to == friend) {
+            heard = true;
+        };
+        if (heard) break;
+        w.step();
+    }
+    try testing.expect(heard);
     for (0..20 * tick_rate) |_| w.step();
     try testing.expectEqual(@as(f32, 100), w.get(friend).?.crew);
     try testing.expectEqual(@as(f32, 50), w.get(a).?.crew);
+    // The friend is full: the transport is over, and so is the sparkle.
+    try testing.expectEqual(@as(u32, 0), w.get(a).?.transporting);
     // Shields up: no boarding.
     w.get(foe).?.crew = 5;
     w.setAlert(a, .green);
@@ -4752,6 +4829,32 @@ test "a craft with less than one crew member left is derelict (Craft::CheckDerel
     w.step();
     try testing.expectEqual(@as(f32, 0), w.get(a).?.crew);
     try testing.expect(w.get(a).?.crewless());
+}
+
+test "an enemy station with no crew left drops its shields and can be beamed to and captured" {
+    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 100, .assault = true, .costs = .{ .crew = 100 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const station: ObjectType = .{ .odf = "base", .kind = .station, .max_health = 1000, .costs = .{ .crew = 300 } };
+    var w = World.init(testing.allocator, 5);
+    defer w.deinit();
+    const a = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, 0 }, 0, "a"));
+    const b = try w.spawn(makeEntity(&ship, 1, .{ 100, 0, 0 }, 0, "b"));
+    const s1 = try w.spawn(makeEntity(&station, 2, .{ 0, 0, 300 }, 0, "s1"));
+    const s2 = try w.spawn(makeEntity(&station, 2, .{ 300, 0, 300 }, 0, "s2"));
+    w.get(s1).?.crew = 0.5;
+    w.get(s2).?.crew = 0.5;
+    w.step();
+    // Craft::CheckDerelict: no crew, and its shields are gone.
+    try testing.expect(w.get(s1).?.crewless());
+    try testing.expectEqual(@as(f32, 0), w.get(s1).?.shields);
+    try testing.expect(w.canBeamTo(w.get(a).?, w.get(s1).?));
+    // The transport order takes it.
+    w.orderTransport(a, s1);
+    // So does the capture order.
+    w.orderCapture(b, s2);
+    for (0..10 * tick_rate) |_| w.step();
+    try testing.expectEqual(@as(i32, 1), w.get(s1).?.team);
+    try testing.expectEqual(@as(i32, 1), w.get(s2).?.team);
+    try testing.expect(w.get(s1).?.crew >= 1 and w.get(s2).?.crew >= 1);
 }
 
 test "a ship losing its crew while being recycled is destroyed, not derelict" {

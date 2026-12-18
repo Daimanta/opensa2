@@ -55,7 +55,9 @@ pub fn drawInfoBar(m: *const MapState, hd: *render.hud.Hud, u: *const render.ui.
         .{ "hull", "icon_hull", pct(e.health, t.max_health), pct(e.health, t.max_health) },
         .{ "shields", "icon_shields", if (t.max_health > 0) pct(e.shields, m.world.maxShields(e)) else null, pct(e.shields, m.world.maxShields(e)) },
         .{ "crew_amt", "icon_crew_amt", if (hasCrew(t)) e.crew else null, pct(e.crew, sim.World.maxCrew(e)) },
-        .{ "energy_amt", "icon_energy_amt", if (t.max_special_energy > 0) e.special_energy else null, pct(e.special_energy, t.max_special_energy) },
+        // EnergyText (GetInformation 0x4edab0): the special energy as a
+        // whole percent of the most (UpdatePercentHealthy 0x4eda70).
+        .{ "energy_amt", "icon_energy_amt", if (t.max_special_energy > 0) @floor(pct(e.special_energy, t.max_special_energy)) else null, pct(e.special_energy, t.max_special_energy) },
     };
     // TextAndSprite::GetCurrentColor (0x4ec5d0): icon and number in one
     // colour, green above the race's crewYellowStatus (percent), yellow
@@ -189,7 +191,8 @@ pub fn drawInfoSingle(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim
     const extra = [_]struct { []const u8, []const u8, []const u8, ?f32 }{
         .{ k.crew_icon, "crew_amt", k.crew, if (hasCrew(t)) e.crew else null },
         .{ k.officers_icon, "officers", k.officers, if (t.costs.officers > 0) t.costs.officers else null },
-        .{ k.energy_icon, "energy_amt", k.energy, if (t.max_special_energy > 0) e.special_energy else null },
+        // EnergyText: a whole percent of the most special energy.
+        .{ k.energy_icon, "energy_amt", k.energy, if (t.max_special_energy > 0) @floor(std.math.clamp(e.special_energy / t.max_special_energy, 0, 1) * 100) else null },
     };
     // Crew in its status colour (the race's crewYellowStatus and
     // crewRedStatus fractions of a full crew).

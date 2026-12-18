@@ -786,12 +786,32 @@ pub fn localParticlesFiltered(m: *const ModelEntry, label: []const u8, damage: b
     return state.renderer.makeParticles(state.io, &state.textures, &state.sprite_lib, emitters.items);
 }
 
-/// A script billboard effect (the transporter sparkle): the sprite node
-/// over the object's centre, as wide and high as its bounding radius
-/// (ST3D_Instance::RenderSpriteNodeEffect), playing the sprite's texture
-/// flipbook.
+/// A billboard effect (the transporter sparkle): the sprite node at the
+/// object's centre moved its bounding radius towards the camera, so it
+/// shows in front of the hull, as wide and high as that radius
+/// (ST3D_Instance::RenderSpriteNodeEffect 0x62ebd0), playing the
+/// sprite's texture flipbook.
 pub fn drawBillboardEffect(m: *const MapState, p: *const Placed, name: []const u8, view_proj: math.Mat4) void {
-    drawSpriteAt(name, entityPosition(m, p.entity), modelRadius(p) / 2, view_proj, 1);
+    const r = modelRadius(p);
+    const centre = entityPosition(m, p.entity);
+    const to_eye = math.normalize(math.sub(state.camera.eye(), centre));
+    drawSpriteAt(name, math.add(centre, math.scale(to_eye, r)), r / 2, view_proj, 1);
+}
+
+/// The billboard effect on `e`: one a script set, else the transporter
+/// sparkle while it sends crew or receives them (Craft::StartTransport
+/// 0x4c7a90 puts the sender's race transportSprite on both ends; a
+/// billboard already there stays).
+pub fn billboardOf(m: *const MapState, e: *const sim.Entity) ?[]const u8 {
+    if (e.billboard.len > 0) return e.billboard;
+    if (e.transporting != 0) return transportSpriteOf(m, e);
+    for (m.world.entities.items) |*o| if (o.alive and o.transporting == e.id) return transportSpriteOf(m, o);
+    return null;
+}
+
+fn transportSpriteOf(m: *const MapState, e: *const sim.Entity) []const u8 {
+    const team: usize = @intCast(std.math.clamp(e.team, 0, sim.economy.max_teams - 1));
+    return m.world.race_crew[team].transportSprite();
 }
 
 /// A camera-facing quad of sprite node `name` (animated, `anim_speed`
@@ -1734,11 +1754,16 @@ pub fn segment(a: math.Vec3, b: math.Vec3) math.Mat4 {
 /// Weapon::mBestOwnerHardpoint (0x66fd40): the weapon's hardpoint
 /// nearest the target (render space), else the centre.
 pub fn muzzle(m: *const MapState, index: usize, mount: u8, target: math.Vec3) math.Vec3 {
-    const centre = entityPosition(m, index);
     const e = &m.world.entities.items[index];
     const weapons = e.weapons();
-    if (mount >= weapons.len) return centre;
-    const names = weapons[mount].hardpoint_names;
+    if (mount >= weapons.len) return entityPosition(m, index);
+    return hardpointNear(m, index, weapons[mount].hardpoint_names, target);
+}
+
+/// Of hardpoints `names` on entity `index`'s model, the one nearest
+/// `target` (render space); the entity's centre when it has none.
+pub fn hardpointNear(m: *const MapState, index: usize, names: []const []const u8, target: math.Vec3) math.Vec3 {
+    const centre = entityPosition(m, index);
     if (names.len == 0) return centre;
     var best = centre;
     var best_d = std.math.inf(f32);
@@ -1922,6 +1947,27 @@ pub fn drawCombat(m: *const MapState, view_proj: math.Mat4, view: math.Mat4) voi
             continue;
         };
         state.renderer.drawLines(if (b.hits) &state.beam_hit else &state.beam_miss, math.mul(view_proj, segment(from, to)));
+    }
+    // Borg colonising beams (ColonizingBeam::Simulate, Submit 0x576af0):
+    // from the weapon's hardpoint to where the line to the planet's
+    // centre meets its surface (its bounding sphere), as a strip
+    // `Radius` wide, for the beam's lifeSpan.
+    for (m.world.colony_beams.items) |b| {
+        const si = m.world.getConst(b.ship) orelse continue;
+        const pl = m.world.getConst(b.planet) orelse continue;
+        const specials = si.specials();
+        if (b.special >= specials.len) continue;
+        const sp = specials[b.special];
+        const age = (now - @as(f32, @floatFromInt(b.tick))) * sim.dt;
+        const centre = entityPosition(m, b.planet - 1);
+        const from = hardpointNear(m, b.ship - 1, sp.hardpoints, centre);
+        const d = math.sub(centre, from);
+        const len = @sqrt(math.dot(d, d));
+        const pr = if (pl.object_type) |pt| pt.radius else 0;
+        const to = if (len > pr and len > 1e-3) math.sub(centre, math.scale(d, pr / len)) else centre;
+        if (spriteFrame(sp.sprite, age, sp.sprite_duration)) |st| {
+            drawStrip(view_proj, eye, from, to, @max(sp.sprite_radius, 1), st.tex, st.uv, .{ 1, 1, 1, 1 });
+        } else state.renderer.drawLines(&state.beam_hit, math.mul(view_proj, segment(from, to)));
     }
     // Mining beams: freighters to their moon while mining, orbital
     // processing facilities to the planet they extract from.

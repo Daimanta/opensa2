@@ -116,7 +116,9 @@ pub fn updateCapture(self: *World, e: *Entity) void {
         e.attack_ordered = false;
         return;
     }
-    if (!t.alive or e.crew <= transporter_min_crew or beingRecycled(t) or t.crew < 1 or t.shields >= 0.01 or !self.raceMayBeam(e, t)) return;
+    // CanStartTransportingTo asks nothing of the target's crew: an enemy
+    // with none left (a derelict) is boarded too.
+    if (!t.alive or e.crew <= transporter_min_crew or beingRecycled(t) or t.shields >= 0.01 or !self.raceMayBeam(e, t)) return;
     if (distance(e.position, t.position) > transporter_range + radiusOf(e) + radiusOf(t)) return;
     if (self.sendParty(e, t, &e.capture_timer) == .stop) return;
     e.beaming = true;

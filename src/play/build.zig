@@ -139,17 +139,48 @@ pub fn buildInGroup(m: *MapState, lead: *sim.Entity, n: usize) void {
     queueWithMessage(m, id, item);
 }
 
-/// Shift+1-8: special weapon n of the single selected ship, aimed at the
-/// object under the mouse.
+/// Whose special weapons the palette shows: the single selected object,
+/// or, with several selected, the first when they are all the player's,
+/// complete and of one type with the same assimilated weapon (so the
+/// specials line up). Null otherwise.
+pub fn specialLead(m: *MapState) ?*sim.Entity {
+    if (m.selection.items.len == 0) return null;
+    const first = &m.world.entities.items[m.placed.items[m.selection.items[0]].entity];
+    if (m.selection.items.len == 1) return first;
+    for (m.selection.items) |sel| {
+        const e = &m.world.entities.items[m.placed.items[sel].entity];
+        if (e.team != 1 or !e.alive or !e.complete()) return null;
+        if (e.object_type == null or e.object_type != first.object_type) return null;
+        if (!std.ascii.eqlIgnoreCase(e.extra_odf, first.extra_odf) or e.extra_index != first.extra_index) return null;
+    }
+    return first;
+}
+
+/// Shift+1-8: special weapon n of the selected ship, or of every ship of
+/// a same-type selection (specialLead), aimed at the object under the
+/// mouse. A message only when none of them could.
 pub fn useSpecial(n: usize) void {
     if (state.map == null) return;
     const m = &state.map.?;
-    if (m.selection.items.len != 1) return;
-    const e = m.world.entities.items[m.placed.items[m.selection.items[0]].entity];
+    const lead = specialLead(m) orelse return;
     const target: ?u32 = if (pickShip(m)) |i| m.world.entities.items[m.placed.items[i].entity].id else null;
     // Location-aimed specials take the point under the mouse in empty space.
-    const point: ?[3]f32 = if (target == null) (if (groundPoint(e.position[1])) |g| toRender(g) else null) else null;
-    m.world.commandSpecial(e.id, n, target, point) catch |err| {
+    const point: ?[3]f32 = if (target == null) (if (groundPoint(lead.position[1])) |g| toRender(g) else null) else null;
+    var failed: ?sim.World.SpecialError = null;
+    var any = false;
+    for (m.selection.items) |sel| {
+        const id = m.world.entities.items[m.placed.items[sel].entity].id;
+        if (m.world.commandSpecial(id, n, target, point)) |_| {
+            any = true;
+        } else |err| {
+            if (failed == null) failed = err;
+        }
+    }
+    if (any) {
+        state.build_message = "";
+        return;
+    }
+    if (failed) |err| {
         state.build_message = switch (err) {
             error.NoSuchSpecial => "no such special weapon",
             error.Unsupported => "that special weapon is not implemented yet",
@@ -158,9 +189,7 @@ pub fn useSpecial(n: usize) void {
             error.NeedsTarget => "point at a target first",
             error.OutOfRange => "target out of range",
         };
-        return;
-    };
-    state.build_message = "";
+    }
 }
 
 pub fn cancelBuild() void {

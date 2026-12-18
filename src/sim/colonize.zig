@@ -81,6 +81,7 @@ pub fn endColonize(self: *World, e: *Entity) void {
         p.colonizer = 0;
     };
     e.colony_budget = 0;
+    e.colony_aiming = false;
     e.duty = .none;
     e.speed = 0;
     self.clearGoal(e);
@@ -110,6 +111,7 @@ pub fn updateColonize(self: *World, e: *Entity) void {
     const limit = if (e.colony_circling) range + 100 else range - 30;
     if (gap > limit) {
         e.colony_circling = false;
+        e.colony_aiming = false;
         // A point beside the planet, range less 100 off its surface,
         // on the ship's side (Move_To_Formation, warp allowed).
         if (flat > 1e-3) {
@@ -145,17 +147,16 @@ pub fn updateColonize(self: *World, e: *Entity) void {
     if (other == 0) self.sayAt(.ColonizeStarted, e.team, e.position, 0);
     p.colonizer = e.id;
     // Circle_Static_Target: round the planet at the launcher's range
-    // off its surface. The Borg (a beam, cBorgControl) hold, face the
-    // planet and wait two seconds first.
+    // off its surface. The Borg (a beam, cBorgControl) hold, turn to lie
+    // along the planet's normal and wait two seconds first.
     const beam = isColonyBeam(sp);
     if (!beam) {
         orbitAt(e, p.position, pt.radius + range, 1);
     } else {
         self.clearGoal(e);
         e.speed = 0;
-    }
-    if (beam) {
-        if (!self.turnToward(e, p.position)) return;
+        e.colony_aiming = true;
+        if (!servoToNormal(e, p.position)) return;
         if (e.colony_wait > 0) {
             e.colony_wait -= dt;
             return;
@@ -168,13 +169,30 @@ pub fn updateColonize(self: *World, e: *Entity) void {
     if ((beam and e.special_energy < sp.cost) or full) return self.finishColonize(e, p, beam);
     if (e.colony_budget <= 0) return;
     if (e.special_cooldowns[index] > 0) return;
-    // FireColonizerPod: a pod takes min(budget, partySize) colonists.
-    const amount = @min(e.colony_budget, sp.value);
-    e.colony_budget -= amount;
     e.special_energy -= sp.cost;
     e.special_cooldowns[index] = sp.cooldown;
     self.fired.append(self.gpa, .{ .shooter = e.id, .mount = 255 }) catch {};
-    if (beam or sp.speed <= 0) {
+    if (beam) {
+        // FireColonizerPod with the beam: it carries its colonists down
+        // over its transfer time (updateColonyBeams), taking them off
+        // the budget as they land.
+        const per = if (sp.value > 0 and sp.rate > 0) sp.rate / sp.value else dt;
+        self.colony_beams.append(self.gpa, .{
+            .ship = e.id,
+            .planet = p.id,
+            .team = e.team,
+            .special = @intCast(@min(index, 255)),
+            .per = per,
+            .remaining = sp.value,
+            .life = @max(sp.duration, sp.rate),
+            .tick = self.tick,
+        }) catch {};
+        return;
+    }
+    // FireColonizerPod: a pod takes min(budget, partySize) colonists.
+    const amount = @min(e.colony_budget, sp.value);
+    e.colony_budget -= amount;
+    if (sp.speed <= 0) {
         self.landColonists(p, e.team, amount);
     } else {
         self.pods.append(self.gpa, .{
@@ -188,6 +206,80 @@ pub fn updateColonize(self: *World, e: *Entity) void {
             .trail_colour = sp.trail_colour,
             .trail_time = sp.trail_time,
         }) catch {};
+    }
+}
+
+/// cBorgControl::BorgServoDirectionWithPitchOffset (0x4ac480) as
+/// ColonyShipProcess::mColonize uses it: the ship turns to face away
+/// from the planet's centre and pitches by a quarter turn, so that its
+/// up axis lies along the planet's normal where it is. True once that
+/// axis is within 0.98 (cosine) of the normal, the check mColonize
+/// makes before it waits and fires.
+pub fn servoToNormal(e: *Entity, centre: [3]f32) bool {
+    const d: [3]f32 = .{ e.position[0] - centre[0], e.position[1] - centre[1], e.position[2] - centre[2] };
+    const flat = @sqrt(d[0] * d[0] + d[2] * d[2]);
+    const len = @sqrt(flat * flat + d[1] * d[1]);
+    if (len < 1e-3) return true;
+    // Yaw away from the planet (any, straight above or below it).
+    if (flat > 1e-3) {
+        const want_h = fmath.atan2(d[0], d[2]);
+        var diff = want_h - e.heading;
+        while (diff > std.math.pi) diff -= std.math.tau;
+        while (diff < -std.math.pi) diff += std.math.tau;
+        const turn = e.movement.turn_rate * dt;
+        if (@abs(diff) <= turn) e.heading = want_h else e.heading += std.math.sign(diff) * turn;
+    }
+    // Pitch: the elevation of the normal less a quarter turn (the
+    // original's +pi/2 offset; its pitch runs the other way to ours).
+    const want_p = fmath.atan2(d[1], flat) - std.math.pi / 2.0;
+    const m = e.movement;
+    const rate = (if (m.pitch_omega > 0) m.pitch_omega else m.turn_rate) * (if (e.speed < 1) m.pitch_rest else 1);
+    const step_p = @max(rate, 0.05) * dt;
+    e.pitch += std.math.clamp(want_p - e.pitch, -step_p, step_p);
+    // The ship's up axis (as drawn: front x right).
+    const up = upAxis(e.heading, e.pitch);
+    return (up[0] * d[0] + up[1] * d[1] + up[2] * d[2]) / len >= 0.98;
+}
+
+/// The up axis of a ship facing `heading` with its nose up by `pitch`
+/// (the cross product of its front and right axes, as drawn).
+pub fn upAxis(heading: f32, pitch: f32) [3]f32 {
+    const sh = @sin(heading);
+    const ch = @cos(heading);
+    const sp = @sin(pitch);
+    const cp = @cos(pitch);
+    return .{ -sp * sh, cp, -sp * ch };
+}
+
+/// ColonizingBeam::Simulate (0x576b50): each beam lands its colonists
+/// while its ship is still colonising that planet (else it goes at
+/// once), whole colonists as their time comes, and goes when its
+/// lifeSpan is over.
+pub fn updateColonyBeams(self: *World) void {
+    var i: usize = 0;
+    while (i < self.colony_beams.items.len) {
+        const b = &self.colony_beams.items[i];
+        b.life -= dt;
+        const p = self.get(b.planet);
+        const working = p != null and p.?.alive and self.activeColonizer(p.?) == b.ship;
+        if (!working) {
+            _ = self.colony_beams.orderedRemove(i);
+            continue;
+        }
+        b.accum += dt;
+        var n = @floor(b.accum / b.per);
+        b.accum -= n * b.per;
+        n = @min(n, b.remaining);
+        if (n > 0) {
+            self.landColonists(p.?, b.team, n);
+            b.remaining -= n;
+            if (self.get(b.ship)) |s| s.colony_budget -= n;
+        }
+        if (b.life <= 0) {
+            _ = self.colony_beams.orderedRemove(i);
+            continue;
+        }
+        i += 1;
     }
 }
 

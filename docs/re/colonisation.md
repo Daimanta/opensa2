@@ -38,8 +38,23 @@ the install at run time.
   (Circle_Static_Target).
 - **Borg.** Ships with Borg control (cCraftControl vtable +0x50; the Borg
   colony ship's weapon is the `colonybm` beam with `transferAmount` and
-  `transferTime`) also turn to face the planet (cosine 0.98) and wait 2 s.
-  They finish when their special energy is under 100 or the planet is full.
+  `transferTime`) hold still and servo with
+  cBorgControl::BorgServoDirectionWithPitchOffset (0x4ac480): yaw =
+  atan2(d.x, d.z), pitch = offset - atan2(d.y, |d.xz|), with d the
+  planet's centre to the ship and offset +pi/2 (-pi/2 while the cleansing
+  timer +0x1bc runs after a cleansing shot). They wait until the ship's
+  up axis (transform row +0xc) is within cosine 0.98 of d, i.e. the ship
+  lies along the planet's normal, then 2 s (+0x1b8), then fire. They
+  finish when their special energy is under 100 or the planet is full.
+- **Colonising beam** (ColonizingBeam, 0x576aa0..0x576e80). Class
+  +0x160 `transferTime`, +0x164 `transferAmount`; the beam keeps
+  +0xf4 = transferTime / transferAmount seconds a colonist and +0xf8 =
+  colonists left. Simulate (0x576b50): from the weapon's hardpoint to the
+  target, shortened to the planet's bounding sphere along the line to its
+  centre; it goes at once when its owner's Colony::GetPlanet is no longer
+  the target (so ending the order cuts it), else every whole colonist due
+  lands (Planet::LandColonists) and comes off the beam and the ship's
+  colonists (+0x254); it goes when its `lifeSpan` is over.
 - **Pods.** Everyone else fires Colony::FireColonizerPod (0x4af3b0, the
   launcher at its `shotDelay`) until the planet is full: population at its
   most (Planet::GetMaxPopulation 0x4b5550: the class's `maxPopulation`
@@ -116,6 +131,7 @@ opensa2: `World.updatePlanets`, `World.civilian_rate`,
 `finishColonize`, `updateLanding`, `landColonists`, `landingScale`;
 `updatePods`, `Pod`, `orbitAt`, `Log.landed`;
 `SpecialKind.colonize` (ColonizerPod and colonybm specials);
+`servoToNormal`, `updateColonyBeams`, `ColonyBeam` (the Borg beam);
 `World.pop_levels` from RTS_CFG.h. The player orders it by right-clicking a
 planet with colony ships selected (cursor `c_colonize` / `c_nocolonize`) or
 with the colonise button on the palette. A planet's colonizer claim lapses

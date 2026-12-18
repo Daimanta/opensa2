@@ -38,12 +38,23 @@ pub fn tooltipDelay(hd: *const render.hud.Hud) f32 {
 
 /// Button tint: colorNormal, or colorMouseOver when `hot` (button.odf).
 pub fn buttonTint(hot: bool) [4]f32 {
+    return buttonColours()[@intFromBool(hot)];
+}
+
+/// The tint of a button that is on (a toggle that is lit, an order
+/// waiting for its target): colorActive (button.odf; StandardButton::
+/// Render 0x50b7c0 uses it for button state 2, before mouse over).
+pub fn activeTint() [4]f32 {
+    return buttonColours()[2];
+}
+
+fn buttonColours() [3][4]f32 {
     if (state.button_colours == null) {
-        var c: [2][4]f32 = .{ .{ 0.6, 0.6976, 0.67, 1 }, .{ 0.8398, 0.6836, 0.5156, 1 } };
+        var c: [3][4]f32 = .{ .{ 0.6, 0.6976, 0.67, 1 }, .{ 0.8398, 0.6836, 0.5156, 1 }, .{ 1, 0.9219, 0.5585, 1 } };
         if (state.odfs.resolve(state.gpa, "button")) |obj_const| {
             var obj = obj_const;
             defer armada.odf.deinitObject(&obj, state.gpa);
-            for ([_][]const u8{ "colorNormal", "colorMouseOver" }, 0..) |key, i| {
+            for ([_][]const u8{ "colorNormal", "colorMouseOver", "colorActive" }, 0..) |key, i| {
                 const toks = obj.getList(key);
                 if (toks.len >= 3) for (0..3) |k| {
                     c[i][k] = armada.odf.parseFloat(toks[k].text) orelse c[i][k];
@@ -52,7 +63,7 @@ pub fn buttonTint(hot: bool) [4]f32 {
         } else |_| {}
         state.button_colours = c;
     }
-    return state.button_colours.?[@intFromBool(hot)];
+    return state.button_colours.?;
 }
 
 /// A button's tooltip string keys: `tooltip`, `verboseTooltip` (command
