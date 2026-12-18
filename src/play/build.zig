@@ -60,7 +60,14 @@ pub fn buildItem(n: usize) void {
     if (state.types.get(t.build_items[n])) |bt| {
         if (bt.research_pod and e.queues(bt)) return;
     } else |_| {}
-    if (e.movement.canMove() and !sim.World.buildsInPlace(t)) {
+    // Construction ships, and embryos growing into a station
+    // (Evolver::GetAction), build where the player puts it.
+    const at_site = if (state.types.get(t.build_items[n])) |bt| sim.World.evolvesAtSite(t, bt) else |_| false;
+    if (e.movement.canMove() and (!sim.World.buildsInPlace(t) or at_site)) {
+        if (at_site and (e.queueLen() > 0 or e.job != null)) {
+            state.build_message = "build queue full";
+            return;
+        }
         state.placing = .{ .builder = e.id, .item = t.build_items[n] };
         state.build_message = "";
         return;

@@ -234,6 +234,8 @@ pub fn orderConstruct(self: *World, table: *types.Table, id: u32, odf_name: []co
     const bt = e.object_type orelse return error.NotAConstructor;
     if (!e.alive or bt.build_items.len == 0 or !e.movement.canMove()) return error.NotAConstructor;
     if (e.job != null) return error.Busy;
+    // An embryo grows into one thing.
+    if (bt.evolver and e.queueLen() > 0) return error.Busy;
     for (bt.build_items) |item| {
         if (std.ascii.eqlIgnoreCase(item, odf_name)) break;
     } else return error.NotBuildable;

@@ -181,6 +181,8 @@ pub const Topic = enum {
     SelfDestructCancel,
     BlackHoleCreatorWarning,
     TemporalDisplacementWarning,
+    /// Topic 0x12: a station cannot go where it was ordered.
+    CantBuildThere,
 };
 
 /// Something the computer voice says (ComputerVoice::Say with an object:
@@ -1816,6 +1818,7 @@ pub const World = struct {
     pub const podResearched = production_mod.podResearched;
     pub const buildsInPlace = production_mod.buildsInPlace;
     pub const evolving = production_mod.evolving;
+    pub const evolvesAtSite = production_mod.evolvesAtSite;
     pub const builderTeam = production_mod.builderTeam;
     pub const shieldBuildable = production_mod.shieldBuildable;
     pub const cancelBuild = production_mod.cancelBuild;
@@ -4586,6 +4589,63 @@ test "species 8472: an embryo turns into what it builds, the mothership builds o
     };
     try testing.expectEqual(@as(usize, 2), scouts);
     try testing.expectEqual(@as(f32, 100), w.teams[1].biomatter);
+}
+
+test "a passive embryo goes to the site picked for a station and evolves there, if it is clear" {
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    const lab: ObjectType = .{ .odf = "lab", .kind = .research, .max_health = 500, .build_time = 1, .box = .{ -50, 50, -50, 50 }, .footprint_buffer = 20, .costs = .{ .biomatter = 50 } };
+    const transmuter: ObjectType = .{ .odf = "transmuter", .kind = .ship, .max_health = 50, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
+    try table.map.put(table.arena.allocator(), "lab", @constCast(&lab));
+    const items = [_][]const u8{"lab"};
+    const embryo: ObjectType = .{ .odf = "embryo", .kind = .ship, .max_health = 50, .evolver = true, .build_items = &items, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
+    const ship: ObjectType = .{ .odf = "sh", .kind = .ship, .max_health = 100, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
+    // Stations are placed; ships (the transmuter) grow where it is.
+    try testing.expect(World.evolvesAtSite(&embryo, &lab));
+    try testing.expect(!World.evolvesAtSite(&embryo, &transmuter));
+    var w = World.init(testing.allocator, 3);
+    defer w.deinit();
+    w.bounds = .{ .{ -5000, -100, -5000 }, .{ 5000, 100, 5000 } };
+    w.setStartingResources(.{ .biomatter = 200 });
+    const em = try w.spawn(makeEntity(&embryo, 1, .{ 0, 0, 0 }, 0, "e"));
+    try w.orderConstruct(&table, em, "lab", .{ 0, 0, 800 });
+    // Nothing paid before it gets there.
+    for (0..2 * tick_rate) |_| w.step();
+    try testing.expectEqual(@as(f32, 200), w.teams[1].biomatter);
+    var lab_at: ?[3]f32 = null;
+    for (0..40 * tick_rate) |_| {
+        w.step();
+        for (w.entities.items) |e| if (e.alive and std.mem.eql(u8, e.odf, "lab")) {
+            lab_at = e.position;
+        };
+        if (lab_at != null) break;
+    }
+    try testing.expect(lab_at != null);
+    try testing.expectEqual(@as(f32, 0), lab_at.?[0]);
+    try testing.expectEqual(@as(f32, 800), lab_at.?[2]);
+    try testing.expect(!w.get(em).?.alive);
+    try testing.expectEqual(@as(f32, 150), w.teams[1].biomatter);
+    // A site taken by another ship by the time it arrives: the voice
+    // says so and the embryo stays an embryo.
+    const em2 = try w.spawn(makeEntity(&embryo, 1, .{ 2000, 0, 0 }, 0, "e2"));
+    _ = try w.spawn(makeEntity(&ship, 2, .{ 2030, 0, 600 }, 0, "blocker"));
+    try w.orderConstruct(&table, em2, "lab", .{ 2000, 0, 600 });
+    var refused = false;
+    for (0..40 * tick_rate) |_| {
+        w.step();
+        for (w.announcements.items) |an| if (an.topic == .CantBuildThere) {
+            refused = true;
+        };
+        if (refused) break;
+    }
+    try testing.expect(refused);
+    for (0..5 * tick_rate) |_| w.step();
+    try testing.expect(w.get(em2).?.alive);
+    try testing.expect(w.get(em2).?.job == null);
+    try testing.expectEqual(@as(usize, 0), w.get(em2).?.queueLen());
+    try testing.expectEqual(@as(f32, 150), w.teams[1].biomatter);
 }
 
 test "a new ship slides out of its shipyard, then goes to the rally point" {

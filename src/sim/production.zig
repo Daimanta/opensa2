@@ -203,6 +203,15 @@ pub fn buildsInPlace(t: *const ObjectType) bool {
     return t.evolver or t.builder_ship;
 }
 
+/// Whether an embryo of type `builder` grows into `item` at a site the
+/// player picks, like a construction ship's station (Evolver::GetAction
+/// 0x4b0460 answers a build mode at a map position with the build
+/// action, as ConstructionRig::GetAction does), rather than where it
+/// is: the stations, not the ships (the transmuter is a mining ship).
+pub fn evolvesAtSite(builder: *const ObjectType, item: *const ObjectType) bool {
+    return builder.evolver and !item.movement.canMove();
+}
+
 /// An embryo growing into something.
 pub fn evolving(e: *const Entity) bool {
     const t = e.object_type orelse return false;
@@ -522,6 +531,7 @@ pub fn logSpent(self: *World, team: i32, t: *const ObjectType) void {
 
 pub fn updateConstruction(self: *World, e: *Entity) void {
     if (e.job == null) return;
+    if (e.object_type.?.evolver) return evolveAtSite(self, e);
     const j = &e.job.?;
     const t = j.object_type;
     if (j.station == null) {
@@ -578,6 +588,41 @@ pub fn updateConstruction(self: *World, e: *Entity) void {
         e.job = null;
         self.freeFreighter(st);
     }
+}
+
+/// How close an embryo comes to the site it was ordered to before it
+/// settles on it.
+const evolve_reach: f32 = 20;
+
+/// An embryo ordered to grow into a station somewhere (CraftProcess::
+/// Build 0x4355d0): it goes there; on arrival the site must still be
+/// clear of everything but itself (GameObjectClass::CanPlaceHere). If
+/// it is, it settles on the site and evolves there as it would in
+/// place (Producer::StartBuild; Evolver::GetConstructionMatrix is the
+/// embryo's own, so the station stands where it is). If not, the
+/// computer voice says CantBuildThere (topic 0x12) and the order ends.
+fn evolveAtSite(self: *World, e: *Entity) void {
+    const j = e.job.?;
+    if (!self.approach(e, j.site, evolve_reach, false)) return;
+    e.job = null;
+    const clear = blk: {
+        var g = (self.placementGrid(self.gpa) catch null) orelse break :blk true;
+        defer g.deinit();
+        break :blk self.canPlace(&g, j.object_type, j.site, e.id);
+    };
+    if (!clear) {
+        self.say(.CantBuildThere, e);
+        return;
+    }
+    e.position[0] = j.site[0];
+    e.position[2] = j.site[2];
+    e.queue = @splat(null);
+    e.queue[0] = j.object_type;
+    e.build_paid = false;
+    e.build_progress = 0;
+    e.goal = null;
+    e.attack = null;
+    e.speed = 0;
 }
 
 /// MiningStation::OnFinalBuild -> BuildFreighter (0x4b4500): a newly
