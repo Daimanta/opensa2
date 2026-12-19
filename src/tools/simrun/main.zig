@@ -1,6 +1,11 @@
 //! simrun: headless simulation smoke test.
 //!
-//!   simrun [--data <install>] [--players race:side,...] [--ai-all] [map] [ticks]
+//!   simrun [--data <install>] [--players race[:side[:easy|medium|hard[:original|opensa2]]],...]
+//!          [--ai-all] [--seed n] [--once] [--swap-starts] [map] [ticks]
+//!
+//! `--ai-all` gives team 1 to a computer player too, with the first
+//! player's difficulty and style; `--once` skips the determinism rerun.
+//! With `--ai-all` the last line is "result: <winner team or 0> ..."
 //!
 //! Loads a map, orders every movable team-1 unit to the map centre, runs
 //! the simulation twice and reports whether the state hashes match.
@@ -20,6 +25,10 @@ pub fn main(init: std.process.Init) !void {
     var positional: usize = 0;
     var players: ?[]const sim.skirmish.Player = null;
     var ai_all = false;
+    // --swap-starts: the first two players trade start locations.
+    var swap_starts = false;
+    var seed: u64 = 1;
+    var runs: usize = 2;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
         if (std.mem.eql(u8, args[i], "--data") and i + 1 < args.len) {
@@ -27,6 +36,13 @@ pub fn main(init: std.process.Init) !void {
             data = args[i];
         } else if (std.mem.eql(u8, args[i], "--ai-all")) {
             ai_all = true;
+        } else if (std.mem.eql(u8, args[i], "--swap-starts")) {
+            swap_starts = true;
+        } else if (std.mem.eql(u8, args[i], "--once")) {
+            runs = 1;
+        } else if (std.mem.eql(u8, args[i], "--seed") and i + 1 < args.len) {
+            i += 1;
+            seed = try std.fmt.parseInt(u64, args[i], 10);
         } else if (std.mem.eql(u8, args[i], "--players") and i + 1 < args.len) {
             i += 1;
             players = try sim.skirmish.parsePlayers(arena, args[i]);
@@ -35,6 +51,12 @@ pub fn main(init: std.process.Init) !void {
             positional += 1;
         }
     }
+
+    if (swap_starts) if (players) |ps| if (ps.len >= 2) {
+        const m = @constCast(ps);
+        m[0].start = 2;
+        m[1].start = 1;
+    };
 
     var install = try armada.install.open(io, data, init.environ_map);
     defer install.close(io);
@@ -86,15 +108,15 @@ pub fn main(init: std.process.Init) !void {
     } else |_| {}
 
     var hashes: [2]u64 = undefined;
-    for (&hashes, 0..) |*h, run| {
-        var world = sim.World.init(gpa, 1);
+    for (hashes[0..runs], 0..) |*h, run| {
+        var world = sim.World.init(gpa, seed);
         defer world.deinit();
         world.pop_levels = pop_levels;
         if (players) |ps| {
             try sim.skirmish.start(&world, &table, &db, &map, .{ .players = ps });
             world.aips = &aip_lib;
             // Player 1 as a medium computer player too.
-            if (ai_all) world.ai[1] = .{ .difficulty = 4, .race = sim.ai.raceIndex(ps[0].race) };
+            if (ai_all) world.ai[1] = .{ .difficulty = ps[0].difficulty, .race = sim.ai.raceIndex(ps[0].race), .style = ps[0].style };
             // SIMRUN_STYLE=opensa2: every computer player is ours.
             if (init.environ_map.get("SIMRUN_STYLE") != null) for (&world.ai) |*x| if (x.*) |*st| {
                 st.style = .opensa2;
@@ -131,6 +153,14 @@ pub fn main(init: std.process.Init) !void {
                 std.debug.print("team {d} starts at ({d:.0}, {d:.0})\n", .{ st_team, e.position[0], e.position[2] });
                 break;
             };
+            // SIMRUN_DUMP: every object on the map at the start.
+            if (run == 0 and init.environ_map.get("SIMRUN_DUMP") != null) for (1..5) |cam| if (sim.skirmish.startPoint(&map, cam)) |q| {
+                std.debug.print("camera {d} at {d:.0} {d:.0}\n", .{ cam, q[0], q[2] });
+            };
+            if (run == 0 and init.environ_map.get("SIMRUN_DUMP") != null) for (world.entities.items) |*e| {
+                const et = e.object_type orelse continue;
+                std.debug.print("obj {s} {t} team {d} at {d:.0} {d:.0} r {d:.0}\n", .{ e.odf, et.kind, e.team, e.position[0], e.position[2], sim.World.radiusOf(e) });
+            };
             const log_deaths = init.environ_map.get("SIMRUN_DEATHS") != null;
             // SIMRUN_TRACK=<odf prefix>: every 30 s each such unit, how far
             // it is from its own team's start and the nearest enemy's, and
@@ -142,6 +172,15 @@ pub fn main(init: std.process.Init) !void {
                 if (starts[st_team] == null) starts[st_team] = e.position;
             };
             for (0..ticks) |t| {
+                // A side wiped out (nothing finished left standing) ends it.
+                if (t % 100 == 0 and t > 0) {
+                    const v = values(&world);
+                    var left: usize = 0;
+                    for (1..v.len) |team| if (v[team] > 0) {
+                        left += 1;
+                    };
+                    if (left <= 1) break;
+                }
                 world.step();
                 // SIMRUN_DEATHS: each craft lost, with where and by whom.
                 if (log_deaths) while (seen_destroyed < world.destroyed.items.len) : (seen_destroyed += 1) {
@@ -167,6 +206,7 @@ pub fn main(init: std.process.Init) !void {
                         if (std.mem.indexOfScalar(u32, f.ships.items, e.id) != null) fleet = @tagName(f.kind);
                     };
                     std.debug.print("  [{d:.0}s] team {d} {s} ({t}) #{d} at ({d:.0}, {d:.0}): {d:.0} from home, {d:.0} from the nearest enemy start; duty {t}, fleet {s}, job {s}, attacking {s}{s}{s}, health {d:.0}\n", .{ @as(f32, @floatFromInt(t)) / 10, e.team, e.odf, e.object_type.?.kind, e.id, e.position[0], e.position[2], @sqrt(ox * ox + oz * oz), enemy_d, e.duty, fleet, if (e.job != null) "yes" else "no", target, if (e.goal != null) ", moving" else "", if (e.self_goal) " (own goal)" else "", e.health });
+                    if (e.job) |j| std.debug.print("      job {s} site ({d:.0}, {d:.0}) {d:.0} away{s}\n", .{ j.object_type.odf, j.site[0], j.site[2], sim.World.distance(e.position, j.site), if (j.orbit != null) " orbit" else "" });
                     if (e.goal) |g| std.debug.print("      goal ({d:.0}, {d:.0}) alert {t} autonomy {t} post {any}\n", .{ g[0], g[2], e.alert, e.move_autonomy, e.post });
                 };
                 // SIMRUN_SCOUTS: every 5 s each scout, where it is and why.
@@ -179,6 +219,13 @@ pub fn main(init: std.process.Init) !void {
                     };
                     std.debug.print("  [{d:.0}s] team {d} {s} at ({d:.0}, {d:.0}) fleet {s} duty {t} radius {d:.0}{s}{s}\n", .{ @as(f32, @floatFromInt(t)) / 10, e.team, ty.odf, e.position[0], e.position[2], fleet, e.duty, e.scout_radius, if (e.goal != null) " moving" else "", if (e.special_forces) " sf" else "" });
                 };
+                // The standing at 40 minutes, before the endgame strategy.
+                if (run == 0 and t + 1 == 24000) {
+                    const v = values(&world);
+                    std.debug.print("at 40 min: value", .{});
+                    for (1..v.len) |team| if (world.active[team]) std.debug.print(" team {d} {d:.0}", .{ team, v[team] });
+                    std.debug.print("\n", .{});
+                }
                 if (run == 0 and t % 600 == 599) {
                     std.debug.print("t={d}s:", .{(t + 1) / 10});
                     for (1..5) |team| {
@@ -222,6 +269,18 @@ pub fn main(init: std.process.Init) !void {
                 }
             }
             h.* = world.hash();
+            if (run == 0) {
+                const v = values(&world);
+                var alive: usize = 0;
+                var best: usize = 0;
+                for (1..v.len) |team| if (v[team] > 0) {
+                    alive += 1;
+                    if (best == 0 or v[team] > v[best]) best = team;
+                };
+                std.debug.print("result: {d} by {s} at {d}s; value", .{ best, if (alive <= 1) "elimination" else "value", world.tick / 10 });
+                for (1..v.len) |team| if (world.active[team]) std.debug.print(" team {d} {d:.0}", .{ team, v[team] });
+                std.debug.print("\n", .{});
+            }
             continue;
         }
         var queued: usize = 0;
@@ -269,5 +328,19 @@ pub fn main(init: std.process.Init) !void {
             };
         }
     }
-    std.debug.print("state hash run 1: {x}\nstate hash run 2: {x}\ndeterministic: {}\n", .{ hashes[0], hashes[1], hashes[0] == hashes[1] });
+    if (runs == 2) std.debug.print("state hash run 1: {x}\nstate hash run 2: {x}\ndeterministic: {}\n", .{ hashes[0], hashes[1], hashes[0] == hashes[1] });
+}
+
+/// What each team has standing: the build cost of its live, finished
+/// ships and stations (all resources added up).
+fn values(w: *const sim.World) [sim.economy.max_teams]f32 {
+    var v: [sim.economy.max_teams]f32 = @splat(0);
+    for (w.entities.items) |*e| {
+        if (!e.alive or e.team <= 0 or !e.complete()) continue;
+        const t = e.object_type orelse continue;
+        if (t.kind != .ship and !sim.types.isStation(t.kind)) continue;
+        const c = t.costs;
+        v[@intCast(e.team)] += c.dilithium + c.metal + c.latinum + c.biomatter;
+    }
+    return v;
 }

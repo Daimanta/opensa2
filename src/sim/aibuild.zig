@@ -128,6 +128,16 @@ fn canBuild(t: *const types.ObjectType, odf_name: []const u8) bool {
     return false;
 }
 
+/// Whether the team has a mining station anywhere (finished or going up).
+fn anyMiningStation(w: *const World, team: i32) bool {
+    for (w.entities.items) |*e| {
+        if (!e.alive or e.team != team) continue;
+        const t = e.object_type orelse continue;
+        if (t.kind == .mining and !t.movement.canMove()) return true;
+    }
+    return false;
+}
+
 /// Built by a construction ship (and placed at a base).
 fn needsConstructor(t: *const types.ObjectType) bool {
     return !t.movement.canMove() and t.kind != .ship;
@@ -137,11 +147,13 @@ fn needsConstructor(t: *const types.ObjectType) bool {
 /// (the strategy: checkTechnologyAvailable, the resource tendencies).
 pub fn update(w: *World, table: *types.Table, b: *Building, team: i32, list: []const aip.BuildItem, list_name: []const u8, plan: ?*const aip.Plan, map: ?*const strategic.Map, style: Style) void {
     var ctx: Ctx = .{ .plan = plan, .map = map, .style = style };
-    // OpenSA2 computer players keep back the price of the list's first
-    // mining station from everything else, so a team that lost the only
-    // station mining a resource can always build it again (the original
-    // can spend the last of it and stall for good).
-    if (style == .opensa2) for (list) |item| {
+    // OpenSA2 computer players with no mining station left keep back the
+    // price of the list's first one from everything else, so they can
+    // always build it again (the original can spend the last of it and
+    // stall for good). Not while one stands: holding it back from the
+    // start delayed every early build (the research station waited on
+    // 1400 metal instead of 1000) and left hard players behind.
+    if (style == .opensa2 and !anyMiningStation(w, team)) for (list) |item| {
         const mt = table.get(stem(item.odf)) catch continue;
         if (mt.missing or mt.kind != .mining) continue;
         ctx.reserve = w.teamCost(team, mt);
@@ -272,7 +284,10 @@ fn ask(w: *World, table: *types.Table, b: *Building, team: i32, item: aip.BuildI
         }
         if (check_tech and !w.techAllows(team, name)) {
             b.stop = 8;
-            return false;
+            // OpenSA2 computer players go on past what the tech tree does
+            // not allow yet: a lost starting scout (fscout needs fyard)
+            // must not keep back the shipyard further down the list.
+            return ctx.style == .opensa2;
         }
         // The idle producers, from the last (ProducerClass vtable +0x3c:
         // can it build this).
@@ -910,6 +925,64 @@ test "aibuild: the walk stops at the first element it cannot afford, and build_m
     update(&w, &table, &b3, 1, &capped, "c", null, null, .original);
     try testing.expectEqual(@as(usize, 4), countOf(&w, 1, "scout"));
     try testing.expectEqual(@as(u16, 1), b3.built[0]);
+}
+
+test "aibuild: OpenSA2 players go on past an element the tech tree does not allow yet" {
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    var tree: @import("../formats/tt.zig").TechTree = .{};
+    // The scout needs a yard the team has not got (a lost starting scout).
+    try @import("../formats/tt.zig").parse(arena_state.allocator(), &tree, "t.tt", "scout.odf 1 yard2.odf\n", null);
+    const items = [_][]const u8{ "scout", "cutter" };
+    const mv: types.Movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 };
+    const scout: types.ObjectType = .{ .odf = "scout", .kind = .ship, .max_health = 50, .build_time = 1, .costs = .{ .dilithium = 100 }, .movement = mv };
+    const cutter: types.ObjectType = .{ .odf = "cutter", .kind = .ship, .max_health = 50, .build_time = 1, .costs = .{ .dilithium = 100 }, .movement = mv };
+    const yard: types.ObjectType = .{ .odf = "yard", .kind = .shipyard, .max_health = 500, .build_items = &items };
+    for ([_]*const types.ObjectType{ &scout, &cutter, &yard }) |t| try table.map.put(table.arena.allocator(), t.odf, @constCast(t));
+    const list = [_]aip.BuildItem{ .{ .odf = "scout", .count = 1 }, .{ .odf = "cutter", .count = 1 } };
+    for ([_]Style{ .original, .opensa2 }) |style| {
+        var w = World.init(testing.allocator, 9);
+        defer w.deinit();
+        w.table = &table;
+        w.tech = &tree;
+        w.setStartingResources(.{ .dilithium = 1000 });
+        _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y"));
+        var b: Building = .{};
+        update(&w, &table, &b, 1, &list, "a", null, null, style);
+        try testing.expectEqual(@as(usize, 0), countOf(&w, 1, "scout"));
+        // The original waits on the scout; ours builds the cutter.
+        try testing.expectEqual(@as(usize, if (style == .opensa2) 1 else 0), countOf(&w, 1, "cutter"));
+    }
+}
+
+test "aibuild: OpenSA2 players hold back a mining station's price only when they have none" {
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    const items = [_][]const u8{"cutter"};
+    const cutter: types.ObjectType = .{ .odf = "cutter", .kind = .ship, .max_health = 50, .build_time = 1, .costs = .{ .dilithium = 800 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const mine: types.ObjectType = .{ .odf = "mine", .kind = .mining, .max_health = 500, .costs = .{ .dilithium = 400 } };
+    const yard: types.ObjectType = .{ .odf = "yard", .kind = .shipyard, .max_health = 500, .build_items = &items };
+    for ([_]*const types.ObjectType{ &cutter, &mine, &yard }) |t| try table.map.put(table.arena.allocator(), t.odf, @constCast(t));
+    // The mining element is met (count 0); the cutter after it costs 800
+    // of the 1000 there is, which leaves less than the station's 400.
+    const list = [_]aip.BuildItem{ .{ .odf = "mine", .count = 0 }, .{ .odf = "cutter", .count = 1 } };
+    for ([_]bool{ false, true }) |has_mine| {
+        var w = World.init(testing.allocator, 9);
+        defer w.deinit();
+        w.table = &table;
+        w.setStartingResources(.{ .dilithium = 1000 });
+        _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y"));
+        if (has_mine) _ = try w.spawn(world_mod.makeEntity(&mine, 1, .{ 3000, 0, 0 }, 0, "m"));
+        var b: Building = .{};
+        update(&w, &table, &b, 1, &list, "a", null, null, .opensa2);
+        try testing.expectEqual(@as(usize, if (has_mine) 1 else 0), countOf(&w, 1, "cutter"));
+    }
 }
 
 test "aibuild: a station goes to the first free spot of the spiral around the starbase" {

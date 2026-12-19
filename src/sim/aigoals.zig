@@ -210,6 +210,12 @@ fn canBid(e: *const Entity) bool {
     if (!e.alive or !e.complete()) return false;
     if (t.evolver or t.kind == .mining or t.kind == .starbase) return false;
     if (t.class_kind == .mining or t.class_kind == .starbase) return false;
+    // A computer player's colony ship orders itself to colonise the moment
+    // it stops (CraftProcess::Stop 0x4341f0, command 0x26), so in the
+    // original it is never free to join a fleet. Here the scheduler could
+    // take it first, on whichever tick reaches its team, and send it off
+    // exploring to die: never let it bid.
+    if (t.colony_ship) return false;
     return true;
 }
 
@@ -643,7 +649,7 @@ test "goals: stations stay out of goals that move" {
     try testing.expect(agentValue(&w, &defend, &p, b) != bad_utility);
 }
 
-test "goals: ships built as starbases or mining stations never bid" {
+test "goals: ships built as starbases or mining stations, and colony ships, never bid" {
     var w = World.init(testing.allocator, 2);
     defer w.deinit();
     const mv: types.Movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 };
@@ -651,6 +657,8 @@ test "goals: ships built as starbases or mining stations never bid" {
     // mothership and transmuter.
     const mothership: types.ObjectType = .{ .odf = "8472_mothership", .kind = .ship, .class_kind = .starbase, .max_health = 100, .movement = mv };
     const transmuter: types.ObjectType = .{ .odf = "8472_transmuter", .kind = .ship, .class_kind = .mining, .max_health = 100, .movement = mv };
+    const colony: types.ObjectType = .{ .odf = "fcolony", .kind = .ship, .colony_ship = true, .max_health = 100, .movement = mv };
+    const c = try w.spawn(world_mod.makeEntity(&colony, 1, .{ 0, 0, 0 }, 0, "c"));
     const a = try w.spawn(world_mod.makeEntity(&mothership, 1, .{ 0, 0, 0 }, 0, "m"));
     const b = try w.spawn(world_mod.makeEntity(&transmuter, 1, .{ 0, 0, 0 }, 0, "t"));
     const p: Params = .{};
@@ -658,5 +666,6 @@ test "goals: ships built as starbases or mining stations never bid" {
         const g: Goal = .{ .kind = k, .class = 1, .pos = .{ 100, 0, 0 }, .priority = 500 };
         try testing.expectEqual(bad_utility, agentValue(&w, &g, &p, a));
         try testing.expectEqual(bad_utility, agentValue(&w, &g, &p, b));
+        try testing.expectEqual(bad_utility, agentValue(&w, &g, &p, c));
     }
 }

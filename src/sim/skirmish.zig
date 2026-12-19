@@ -101,13 +101,17 @@ pub fn raceOdf(race: []const u8) ?[]const u8 {
 pub fn parsePlayers(arena: Allocator, text: []const u8) ![]Player {
     var out: std.ArrayList(Player) = .empty;
     var it = std.mem.splitScalar(u8, text, ',');
+    // race[:side[:easy|medium|hard[:original|opensa2]]]
     while (it.next()) |item| {
         if (item.len == 0) continue;
-        const colon = std.mem.indexOfScalar(u8, item, ':');
-        const race = item[0 .. colon orelse item.len];
+        var parts = std.mem.splitScalar(u8, item, ':');
+        const race = parts.first();
         if (raceOdf(race) == null) return error.UnknownRace;
-        const side: u8 = if (colon) |c| try std.fmt.parseInt(u8, item[c + 1 ..], 10) else @intCast(out.items.len + 1);
-        try out.append(arena, .{ .race = race, .side = side });
+        var p: Player = .{ .race = race, .side = @intCast(out.items.len + 1) };
+        if (parts.next()) |s| p.side = try std.fmt.parseInt(u8, s, 10);
+        if (parts.next()) |d| p.difficulty = if (std.mem.eql(u8, d, "easy")) 3 else if (std.mem.eql(u8, d, "medium")) 4 else if (std.mem.eql(u8, d, "hard")) 5 else return error.UnknownDifficulty;
+        if (parts.next()) |s| p.style = std.meta.stringToEnum(ai.Style, s) orelse return error.UnknownStyle;
+        try out.append(arena, p);
     }
     if (out.items.len == 0 or out.items.len >= economy.max_teams) return error.BadPlayerCount;
     return out.items;
@@ -262,6 +266,11 @@ test "parse players" {
     const solo = try parsePlayers(arena.allocator(), "romulan,cardassian");
     try testing.expectEqual(@as(u8, 2), solo[1].side);
     try testing.expectError(error.UnknownRace, parsePlayers(arena.allocator(), "vulcan"));
+    const set = try parsePlayers(arena.allocator(), "borg:1:hard:opensa2,klingon:2:easy");
+    try testing.expectEqual(@as(u8, 5), set[0].difficulty);
+    try testing.expectEqual(ai.Style.opensa2, set[0].style);
+    try testing.expectEqual(@as(u8, 3), set[1].difficulty);
+    try testing.expectEqual(ai.Style.original, set[1].style);
 }
 
 test "skirmish start: units, sides, resources" {

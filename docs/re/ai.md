@@ -263,6 +263,13 @@ MiningStation constructor (0x4b4360) sets 0x200000 on everything with
 `classLabel = "mining"`, the 8472 transmuter included, so it stays where
 its collectors unload.
 
+Colony ships do bid in the original, but an AI colony ship orders itself
+to colonise as soon as it stops (CraftProcess::Stop), so no goal ever
+gets it. Our scheduler could take one first, depending on which tick
+reached its team, and send it exploring; on mp02esss that cost one start
+its home colony in most games and was the main source of a 32-8 bias
+between the two starts. Our colony ships therefore never bid.
+
 **Our departure:** stations (anything that cannot move) are also refused
 for goals that move: attack, attack base, explore and escort. They can
 still take defend and resource goals. In the original a turret or yard
@@ -525,7 +532,9 @@ Handle_New_Command).
   its team has no finished shipyard (aigoals agentValue). The instant
   action build lists want one scout early and have no buildMax for it,
   so the walk stops there (code 8) for good if the scout is lost before
-  a shipyard exists. With the original's rules (above) our starting
+  a shipyard exists. OpenSA2 computer players therefore go on down the
+  list past an element the tech tree does not allow yet, as they do past
+  a station with nowhere to go (code 7); the original's stop there. With the original's rules (above) our starting
   scouts still drifted to the enemy bases within a minute or two and
   died; what keeps the original's at home was not found.
 - simrun: SIMRUN_DEATHS=1 prints each craft lost, where and by whom;
