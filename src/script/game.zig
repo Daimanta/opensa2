@@ -339,7 +339,12 @@ pub const Game = struct {
     /// Each team's AIP plan (AI_Team_Load_AIP), merged over its loads.
     plans: [economy.max_teams]aip.Plan = @splat(.{}),
 
-    pub const Outcome = struct { success: bool, delay: f32, text: []const u8 };
+    /// SucceedMission / FailMission: `at` is the mission time (the
+    /// script's GetTime clock) from which the mission ends: the game
+    /// stores it (AiMission +0xd8) and AiMission::Update (0x4018a0) calls
+    /// DoEndOfMission once Get_Time() reaches it. Scripts pass GetTime()
+    /// (or later) for it.
+    pub const Outcome = struct { success: bool, at: f32 = 0, text: []const u8 };
 
     /// Missions set relations themselves: every team takes part.
     pub fn init(gpa: Allocator, world: *World, table: ?*types.Table, paths: []const bzn.Path) Game {
@@ -1403,7 +1408,7 @@ pub const Game = struct {
         if (eql(u8, name, "SucceedMission") or eql(u8, name, "FailMission")) {
             if (self.outcome == null) self.outcome = .{
                 .success = name[0] == 'S',
-                .delay = @bitCast(args[0]),
+                .at = @bitCast(args[0]),
                 .text = self.intern(str(args[1]) orelse "") catch "",
             };
             return 0;
@@ -1937,6 +1942,23 @@ test "presentation: texts, fades, shots" {
     try testing.expect(!p.fade_running and p.fade == 0);
     const s: Shot = .{ .eye = .{ .path = &paths[0] }, .speed = 0.1 };
     try testing.expectEqual(@as(?f32, 10), s.seconds());
+}
+
+test "SucceedMission keeps the mission time to end at, and only the first outcome" {
+    const testing = std.testing;
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    var g = Game.init(testing.allocator, &w, null, &.{});
+    defer g.deinit();
+    // a2_fed02 calls it with GetTime() when it is won at 59.3 s: the
+    // mission ends then, not 59.3 s later.
+    var args = [_]u32{ @bitCast(@as(f32, 59.3)), 0 };
+    _ = g.call("SucceedMission", &args);
+    try testing.expect(g.outcome.?.success);
+    try testing.expectEqual(@as(f32, 59.3), g.outcome.?.at);
+    args[0] = @bitCast(@as(f32, 10));
+    _ = g.call("FailMission", &args);
+    try testing.expect(g.outcome.?.success);
 }
 
 test "constant cutscene speed evens out the path's segments" {

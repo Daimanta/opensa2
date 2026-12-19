@@ -438,18 +438,15 @@ pub fn closeInstall(io: Io) void {
     state.install.close(io);
 }
 
-/// Once the script has ended the mission and its delay has passed
-/// (AiMission::DoEndOfMission sets RunState to won or lost), an embedded
-/// mission finishes with that result for the host.
+/// Once the script has ended the mission and the mission clock has
+/// reached the time it gave (AiMission::Update calls DoEndOfMission,
+/// which sets RunState to won or lost), an embedded mission finishes
+/// with that result for the host.
 pub fn endMissionAfterOutcome(m: *const MapState) void {
+    _ = m;
     const run = state.mission orelse return;
     const o = run.game.outcome orelse return;
-    const start = run.outcome_tick orelse blk: {
-        run.outcome_tick = m.world.tick;
-        break :blk m.world.tick;
-    };
-    const elapsed = @as(f32, @floatFromInt(m.world.tick - start)) * sim.dt;
-    if (link.embedded and !link.finished and elapsed >= o.delay) {
+    if (link.embedded and !link.finished and run.mission.state.engine.time >= o.at) {
         link.result = o.success;
         link.finished = true;
     }

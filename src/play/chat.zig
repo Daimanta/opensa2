@@ -202,7 +202,7 @@ pub fn cheatCode(text: []const u8) bool {
     if (std.mem.eql(u8, text, "kobayashimaru") or std.mem.eql(u8, text, "kobayashimaru_lost")) {
         // Ends a mission's script; a skirmish has none yet.
         const run = state.mission orelse return false;
-        run.game.outcome = .{ .success = text.len == "kobayashimaru".len, .delay = 0, .text = "" };
+        run.game.outcome = .{ .success = text.len == "kobayashimaru".len, .at = 0, .text = "" };
         run.outcome_tick = null;
         return true;
     }
