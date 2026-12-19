@@ -179,11 +179,17 @@ pub fn think(w: *World, team: i32) void {
         return;
     };
 
-    if (st.plan) |plan| if (plan.build_list.len > 0) {
-        followBuildList(w, table, team, plan.build_list, home);
+    // A mission's AIP (AI_Team_Load_AIP): its own build list, if it has
+    // one. The original loads build lists only for instant action
+    // (AI::Load_Build_List_For_Multi_Player_AI); a mission team whose
+    // AIP has none builds only what the script orders, so what it is
+    // given piles up (a2_fed02's ally must hold the resources the player
+    // brings it: its rules read GetDilithium/GetMetal of that team).
+    if (st.plan) |plan| {
+        if (plan.build_list.len > 0) followBuildList(w, table, team, plan.build_list, home);
         attack(w, st, team, home);
         return;
-    };
+    }
 
     // 0. Always have a construction ship.
     if (constructors == 0) for (w.entities.items) |*e| {
@@ -1042,6 +1048,44 @@ test "ai: follows an AIP build list in order, and can be told not to attack" {
     try testing.expectEqual(@as(usize, 1), haveCount(&w, 1, "scout"));
     // No attacks: every warship is still idle at home.
     for (w.entities.items) |e| if (e.team == 1 and e.attack != null) return error.TestUnexpectedResult;
+}
+
+test "ai: a mission AIP without a build list builds nothing, so resources given to it pile up" {
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    const gun: types.Weapon = .{ .odf = "gun", .range = 400, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 5, .speed = 1e6 } };
+    const guns = [_]types.Weapon{gun};
+    const yard_items = [_][]const u8{"war"};
+    const base_items = [_][]const u8{"con"};
+    const con: types.ObjectType = .{ .odf = "con", .kind = .ship, .max_health = 100, .build_time = 1, .costs = .{ .dilithium = 100 }, .build_items = &.{"yard"}, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const war: types.ObjectType = .{ .odf = "war", .kind = .ship, .max_health = 100, .build_time = 1, .costs = .{ .dilithium = 300 }, .weapons = &guns, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const yard: types.ObjectType = .{ .odf = "yard", .kind = .shipyard, .max_health = 500, .build_items = &yard_items };
+    const base: types.ObjectType = .{ .odf = "base", .kind = .starbase, .max_health = 500, .build_items = &base_items };
+    for ([_]*const types.ObjectType{ &con, &war, &yard, &base }) |t| try table.map.put(table.arena.allocator(), t.odf, @constCast(t));
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    // As a2_fed02_fed2.aip: strategy settings only.
+    var plan = try aip.parse(arena.allocator(),
+        \\int MAX_EXEC_ATTACK_BASE = 0;
+        \\int MAX_EXEC_ATTACK = 0;
+        \\int MAX_EXEC_DEFEND = 20;
+    );
+    _ = &plan;
+    var w = World.init(testing.allocator, 9);
+    defer w.deinit();
+    w.table = &table;
+    w.setStartingResources(.{ .dilithium = 1500 });
+    _ = try w.spawn(world_mod.makeEntity(&base, 1, .{ 0, 0, 0 }, 0, "b"));
+    _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 600, 0, 0 }, 0, "y"));
+    _ = try w.spawn(world_mod.makeEntity(&base, 2, .{ 3000, 0, 0 }, 0, "e"));
+    w.ai[1] = .{ .plan = &plan };
+    for (0..600) |_| w.step();
+    try testing.expectEqual(@as(usize, 0), haveCount(&w, 1, "con"));
+    try testing.expectEqual(@as(usize, 0), haveCount(&w, 1, "war"));
+    try testing.expectApproxEqAbs(@as(f32, 1500), w.teams[1].dilithium, 0.01);
 }
 
 test "instant action: build list and strategy files by difficulty" {

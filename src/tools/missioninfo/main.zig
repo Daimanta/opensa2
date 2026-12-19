@@ -14,6 +14,7 @@
 //!                       s (repeatable): move <unit> <x> <z>, attack <unit>
 //!                       <target>, build <builder> <odf>, construct <unit>
 //!                       <odf> <x> <z>, trade <ship> <station> <cargo>,
+//!                       give <team> <cargo> <amount> (as if traded),
 //!                       status, where <unit>, crew <unit> <n>. Units: id, map label or
 //!                       new:<odf>; --save-at <s> --save-file <f> writes
 //!                       a saved game at mission time s; --load-file <f>
@@ -316,8 +317,19 @@ fn runAction(world: *armada.sim.World, table: *armada.sim.types.Table, cmd: []co
     const eql = std.mem.eql;
     if (eql(u8, verb, "status")) {
         const r = world.teams[1];
-        std.debug.print("    team 1: dilithium {d:.0} metal {d:.0} latinum {d:.0} crew {d:.0}; latinum sent to team 2: {d:.0}\n", .{ r.dilithium, r.metal, r.latinum, r.crew, world.traded[1][2][1] });
+        const r2 = world.teams[2];
+        std.debug.print("    team 1: dilithium {d:.0} metal {d:.0} latinum {d:.0} crew {d:.0}; sent to team 2: dilithium {d:.0} metal {d:.0} latinum {d:.0}\n", .{ r.dilithium, r.metal, r.latinum, r.crew, world.traded[1][2][@backingInt(armada.sim.TradeCargo.dilithium)], world.traded[1][2][@backingInt(armada.sim.TradeCargo.metal)], world.traded[1][2][@backingInt(armada.sim.TradeCargo.latinum)] });
+        std.debug.print("    team 2: dilithium {d:.0} metal {d:.0} latinum {d:.0}\n", .{ r2.dilithium, r2.metal, r2.latinum });
         printUnits(world);
+        return;
+    }
+    if (eql(u8, verb, "give")) {
+        // As if a cargo ship of team 1 unloaded it at a station of `team`.
+        const team = try std.fmt.parseInt(i32, it.next() orelse return error.NoTeam, 10);
+        const cargo = std.meta.stringToEnum(armada.sim.TradeCargo, it.next() orelse return error.BadCargo) orelse return error.BadCargo;
+        const n = try std.fmt.parseFloat(f32, it.next() orelse return error.NoAmount);
+        if (world.tradeStock(team, cargo)) |stock| stock.* += n;
+        world.traded[1][@intCast(team)][@backingInt(cargo)] += n;
         return;
     }
     const unit = unitRef(world, it.next() orelse return error.NoUnit) orelse return error.NoSuchUnit;
