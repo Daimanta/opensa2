@@ -202,13 +202,14 @@ fn role(e: *const Entity) enum { none, agent, escorted } {
 }
 
 /// STGoal::Pretest_Bid (0x415030): embryos (IsEvolver), mining stations
-/// (flag 0x200000), starbases (flag 0x400: anything built as a Starbase,
-/// the 8472 mothership too, so the computer never sends it on a goal)
-/// and crafts not yet built or dying cannot bid.
+/// (flag 0x200000) and starbases (flag 0x400) cannot bid, nor crafts not
+/// yet built or dying. The flags go by class label (`class_kind`), so
+/// the 8472 mothership and transmuter, though ships, never go on a goal.
 fn canBid(e: *const Entity) bool {
     const t = e.object_type orelse return false;
     if (!e.alive or !e.complete()) return false;
-    if (t.evolver or t.kind == .mining or t.kind == .starbase or t.starbase_class) return false;
+    if (t.evolver or t.kind == .mining or t.kind == .starbase) return false;
+    if (t.class_kind == .mining or t.class_kind == .starbase) return false;
     return true;
 }
 
@@ -640,4 +641,22 @@ test "goals: stations stay out of goals that move" {
     try testing.expect(agentValue(&w, &attack, &p, a) != bad_utility);
     try testing.expectEqual(bad_utility, agentValue(&w, &attack, &p, b));
     try testing.expect(agentValue(&w, &defend, &p, b) != bad_utility);
+}
+
+test "goals: ships built as starbases or mining stations never bid" {
+    var w = World.init(testing.allocator, 2);
+    defer w.deinit();
+    const mv: types.Movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 };
+    // `ship = 1` with classLabel "starbase" / "mining": the 8472
+    // mothership and transmuter.
+    const mothership: types.ObjectType = .{ .odf = "8472_mothership", .kind = .ship, .class_kind = .starbase, .max_health = 100, .movement = mv };
+    const transmuter: types.ObjectType = .{ .odf = "8472_transmuter", .kind = .ship, .class_kind = .mining, .max_health = 100, .movement = mv };
+    const a = try w.spawn(world_mod.makeEntity(&mothership, 1, .{ 0, 0, 0 }, 0, "m"));
+    const b = try w.spawn(world_mod.makeEntity(&transmuter, 1, .{ 0, 0, 0 }, 0, "t"));
+    const p: Params = .{};
+    for ([_]Kind{ .attack, .explore, .defend }) |k| {
+        const g: Goal = .{ .kind = k, .class = 1, .pos = .{ 100, 0, 0 }, .priority = 500 };
+        try testing.expectEqual(bad_utility, agentValue(&w, &g, &p, a));
+        try testing.expectEqual(bad_utility, agentValue(&w, &g, &p, b));
+    }
 }

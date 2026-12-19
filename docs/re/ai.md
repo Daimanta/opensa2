@@ -258,7 +258,10 @@ mining stations (0x200000), starbases (0x400), and crafts being built or
 expiring. Flag 0x400 comes from the Starbase constructor (0x4bd870), so it
 is on everything with `classLabel = "starbase"`, the 8472 mothership too
 (a ship by its `ship = 1`): it is an agent that never wins a goal, and
-the computer never sends it exploring or attacking.
+the computer never sends it exploring or attacking. Likewise the
+MiningStation constructor (0x4b4360) sets 0x200000 on everything with
+`classLabel = "mining"`, the 8472 transmuter included, so it stays where
+its collectors unload.
 
 **Our departure:** stations (anything that cannot move) are also refused
 for goals that move: attack, attack base, explore and escort. They can

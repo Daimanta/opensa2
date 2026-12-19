@@ -611,11 +611,12 @@ pub const ObjectType = struct {
     /// A ship that builds like a shipyard (`builder_ship = 1`, the 8472
     /// mothership).
     builder_ship: bool = false,
-    /// Built as a Starbase object (`classLabel = "starbase"`), whatever
-    /// its kind: the Starbase constructor (0x4bd870) sets Entity flag
-    /// 0x400. The 8472 mothership is one though it is a ship (`ship =
-    /// 1`).
-    starbase_class: bool = false,
+    /// The kind its `classLabel` alone gives, which decides the object the
+    /// original builds even when `ship = 1` makes `kind` a ship. The
+    /// Starbase constructor (0x4bd870) sets Entity flag 0x400 and the
+    /// MiningStation one (0x4b4360) 0x200000, so the 8472 mothership
+    /// (classLabel "starbase") and transmuter ("mining") carry them.
+    class_kind: Kind = .other,
     costs: Costs = .{},
     /// `maxHealth`. The ODF comments call it shield strength; whether it is
     /// shields or hull in the original is still to be verified.
@@ -1019,7 +1020,7 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
     // Buildings get a "station" kind when their class label is unknown.
     if (t.kind == .other and (obj.getBool("building") orelse false)) t.kind = .station;
     t.cargo_ship = std.ascii.eqlIgnoreCase(label, "cargo_ship") or (obj.getBool("cargo_ship") orelse false);
-    t.starbase_class = std.ascii.eqlIgnoreCase(label, "starbase");
+    t.class_kind = Kind.fromClassLabel(label);
     t.scout = obj.getBool("scout") orelse false;
     t.trade_capacity = obj.getFloat("m_maxResource") orelse t.trade_capacity;
     {
