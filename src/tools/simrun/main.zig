@@ -73,10 +73,23 @@ pub fn main(init: std.process.Init) !void {
         } else |_| {}
     } else |_| {};
 
+    // RTS_CFG.h's population levels (cfgPOP_*), as the game's setup
+    // reads them: without them colonies get no colonists.
+    var pop_levels: [5]f32 = @splat(0);
+    if (install.dir.readFileAlloc(io, "RTS_CFG.h", arena, .limited(4 * 1024 * 1024))) |src| {
+        var config: armada.cfg.Config = .{};
+        armada.cfg.parse(arena, &config, "RTS_CFG.h", src, null) catch {};
+        const pop_keys = [_][]const u8{ "cfgPOP_SPARSE", "cfgPOP_LIGHT", "cfgPOP_MEDIUM", "cfgPOP_HEAVY" };
+        for (pop_keys, 1..) |k, level| if (config.getFloat(k)) |v| {
+            pop_levels[level] = @floatCast(v);
+        };
+    } else |_| {}
+
     var hashes: [2]u64 = undefined;
     for (&hashes, 0..) |*h, run| {
         var world = sim.World.init(gpa, 1);
         defer world.deinit();
+        world.pop_levels = pop_levels;
         if (players) |ps| {
             try sim.skirmish.start(&world, &table, &db, &map, .{ .players = ps });
             world.aips = &aip_lib;
@@ -98,7 +111,8 @@ pub fn main(init: std.process.Init) !void {
         const n: f32 = @floatFromInt(@max(world.entities.items.len, 1));
         center = .{ center[0] / n, 0, center[2] / n };
         var movers: usize = 0;
-        for (world.entities.items) |e| if (e.team == 1 and e.movement.canMove()) {
+        // (Not when a computer player has team 1: it gives its own orders.)
+        if (!ai_all) for (world.entities.items) |e| if (e.team == 1 and e.movement.canMove()) {
             world.order(e.id, center);
             movers += 1;
         };
@@ -118,6 +132,15 @@ pub fn main(init: std.process.Init) !void {
                 break;
             };
             const log_deaths = init.environ_map.get("SIMRUN_DEATHS") != null;
+            // SIMRUN_TRACK=<odf prefix>: every 30 s each such unit, how far
+            // it is from its own team's start and the nearest enemy's, and
+            // what it is doing.
+            const track = init.environ_map.get("SIMRUN_TRACK");
+            var starts: [sim.economy.max_teams]?[3]f32 = @splat(null);
+            for (1..world.teams.len) |st_team| for (world.entities.items) |*e| {
+                if (e.team != @as(i32, @intCast(st_team)) or !e.alive) continue;
+                if (starts[st_team] == null) starts[st_team] = e.position;
+            };
             for (0..ticks) |t| {
                 world.step();
                 // SIMRUN_DEATHS: each craft lost, with where and by whom.
@@ -126,6 +149,25 @@ pub fn main(init: std.process.Init) !void {
                     const e = world.get(id) orelse continue;
                     const by = if (world.get(e.last_attacker)) |a| a.odf else "?";
                     std.debug.print("  [{d:.1}s] lost team {d} {s} at ({d:.0}, {d:.0}) by {s}{s}\n", .{ @as(f32, @floatFromInt(t)) / 10, e.team, e.odf, e.position[0], e.position[2], by, if (e.scout_fleeing) " (fleeing)" else "" });
+                };
+                if (track) |prefix| if (run == 0 and t % 300 == 0) for (world.entities.items) |*e| {
+                    if (!e.alive or e.team <= 0 or !std.ascii.startsWithIgnoreCase(e.odf, prefix)) continue;
+                    const own = starts[@intCast(e.team)] orelse e.position;
+                    var enemy_d: f32 = std.math.inf(f32);
+                    for (starts, 0..) |sp, k| if (sp) |q| if (k != @as(usize, @intCast(e.team))) {
+                        const dx = q[0] - e.position[0];
+                        const dz = q[2] - e.position[2];
+                        enemy_d = @min(enemy_d, @sqrt(dx * dx + dz * dz));
+                    };
+                    const ox = own[0] - e.position[0];
+                    const oz = own[2] - e.position[2];
+                    const target = if (e.attack) |a| if (world.get(a)) |x| x.odf else "?" else "-";
+                    var fleet: []const u8 = "-";
+                    if (world.scheduler[@intCast(e.team)]) |sch| for (sch.fleets.items) |*f| {
+                        if (std.mem.indexOfScalar(u32, f.ships.items, e.id) != null) fleet = @tagName(f.kind);
+                    };
+                    std.debug.print("  [{d:.0}s] team {d} {s} ({t}) #{d} at ({d:.0}, {d:.0}): {d:.0} from home, {d:.0} from the nearest enemy start; duty {t}, fleet {s}, job {s}, attacking {s}{s}{s}, health {d:.0}\n", .{ @as(f32, @floatFromInt(t)) / 10, e.team, e.odf, e.object_type.?.kind, e.id, e.position[0], e.position[2], @sqrt(ox * ox + oz * oz), enemy_d, e.duty, fleet, if (e.job != null) "yes" else "no", target, if (e.goal != null) ", moving" else "", if (e.self_goal) " (own goal)" else "", e.health });
+                    if (e.goal) |g| std.debug.print("      goal ({d:.0}, {d:.0}) alert {t} autonomy {t} post {any}\n", .{ g[0], g[2], e.alert, e.move_autonomy, e.post });
                 };
                 // SIMRUN_SCOUTS: every 5 s each scout, where it is and why.
                 if (init.environ_map.get("SIMRUN_SCOUTS") != null and t % 50 == 0) for (world.entities.items) |*e| {
@@ -145,8 +187,28 @@ pub fn main(init: std.process.Init) !void {
                         for (world.entities.items) |e| if (e.alive and e.team == @as(i32, @intCast(team))) {
                             if (e.movement.canMove()) ships += 1 else stations += 1;
                         };
-                        if (ships + stations > 0) std.debug.print("  team {d}: {d} ships {d} stations dil {d:.0} metal {d:.0} crew {d:.0} officers {d:.0}", .{ team, ships, stations, world.teams[team].dilithium, world.teams[team].metal, world.teams[team].crew, world.teams[team].officers });
+                        if (ships + stations > 0) std.debug.print("  team {d}: {d} ships {d} stations dil {d:.0} metal {d:.0} bio {d:.0} crew {d:.0} officers {d:.0}", .{ team, ships, stations, world.teams[team].dilithium, world.teams[team].metal, world.teams[team].biomatter, world.teams[team].crew, world.teams[team].officers });
                         if (ships + stations > 0) if (world.ai[team]) |st| std.debug.print(" [ai {t} stop {d} at {d} tech {d}]", .{ st.strategy, st.building.stop, st.building.stop_at, st.building.tech_level });
+                        // Colonisation: colony ships (and what they do),
+                        // planets colonised and their colonists.
+                        if (ships + stations > 0) {
+                            var colony: usize = 0;
+                            var colonising: usize = 0;
+                            var planets: usize = 0;
+                            var people: f32 = 0;
+                            for (world.entities.items) |e| if (e.alive) {
+                                const et = e.object_type orelse continue;
+                                if (e.team == @as(i32, @intCast(team)) and et.colony_ship) {
+                                    colony += 1;
+                                    if (e.duty == .colonize) colonising += 1;
+                                }
+                                if (et.kind == .planet and e.colonized_by == @as(i32, @intCast(team))) {
+                                    planets += 1;
+                                    people += e.population;
+                                }
+                            };
+                            std.debug.print(" colony ships {d} ({d} colonising) planets {d} pop {d:.0}", .{ colony, colonising, planets, people });
+                        }
                     }
                     std.debug.print("  destroyed {d}\n", .{world.destroyed.items.len});
                     // SIMRUN_VERBOSE=<team> (1 when not a number).

@@ -245,7 +245,9 @@ value.
 ### Agents
 
 AI_Team::Add_Agent runs from Craft::Init and sorts crafts by Entity flags:
-- `is_starbase` crafts (the 8472 mothership included) are left out.
+- `is_starbase` crafts (CraftClass +0x20d, the ODF's `is_starbase`;
+  only `station.odf` sets it to 1) are left out. The 8472 motherships
+  and transmuter set `is_starbase = 0`, so they are agents.
 - ConstructionRig (0x40), Freighter (0x80) and CargoShip (0x80000000) get an
   EscortGoal.
 - Every other craft becomes an STAgent, squad class 1, in its own squad.
@@ -253,7 +255,10 @@ AI_Team::Add_Agent runs from Craft::Init and sorts crafts by Entity flags:
 
 STGoal::Pretest_Bid (0x415030) refuses evolvers (vtable +0x10 IsEvolver),
 mining stations (0x200000), starbases (0x400), and crafts being built or
-expiring.
+expiring. Flag 0x400 comes from the Starbase constructor (0x4bd870), so it
+is on everything with `classLabel = "starbase"`, the 8472 mothership too
+(a ship by its `ship = 1`): it is an agent that never wins a goal, and
+the computer never sends it exploring or attacking.
 
 **Our departure:** stations (anything that cannot move) are also refused
 for goals that move: attack, attack base, explore and escort. They can

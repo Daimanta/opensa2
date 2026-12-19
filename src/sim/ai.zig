@@ -140,6 +140,7 @@ pub fn think(w: *World, team: i32) void {
     const table = w.table orelse return;
     const ti: usize = @intCast(team);
     const st = &(w.ai[ti] orelse return);
+    colonizeWhenIdle(w, team);
     var base: ?*Entity = null;
     var any_builder: ?*Entity = null;
     var constructor: ?*Entity = null;
@@ -485,6 +486,40 @@ fn instantAction(w: *World, table: *types.Table, st: *State, team: i32, home: [3
     // Idle freighters and collectors go back to work.
     for (w.entities.items) |*e| {
         if (e.team == team and e.alive and e.complete() and e.mine_state == .off and e.goal == null and e.object_type.?.miner != null) w.orderMine(e.id, null);
+    }
+}
+
+/// CraftProcess::Stop (0x4341f0): a computer player's colony ship with
+/// nothing to do gives itself the colonise order (AiCommand 0x26) with
+/// no planet, and ColonyShipProcess::mGetPlanetToColonize (0x42d660)
+/// picks one: a planet it may colonise, preferring those where the
+/// team's threat map is at most 1, nearest (flat) first. (The original
+/// also weighs other teams' planets behind a flag not worked out; we
+/// take only free ones, as canColonize does.)
+fn colonizeWhenIdle(w: *World, team: i32) void {
+    if (team < 0 or team >= w.ai.len or w.ai[@intCast(team)] == null) return;
+    const map = if (team >= 0 and team < w.strategic.len) w.strategic[@intCast(team)] else null;
+    for (w.entities.items) |*e| {
+        if (e.team != team or !e.alive or !e.complete() or e.special_forces) continue;
+        const t = e.object_type orelse continue;
+        if (!t.colony_ship or e.duty != .none or e.goal != null or e.attack != null) continue;
+        var best: ?u32 = null;
+        var best_safe = false;
+        var best_d: f32 = std.math.inf(f32);
+        for (w.entities.items) |*p| {
+            const pt = p.object_type orelse continue;
+            if (pt.kind != .planet or p.colonized_by == team or !w.canColonize(e, p)) continue;
+            const dx = p.position[0] - e.position[0];
+            const dz = p.position[2] - e.position[2];
+            const d = @sqrt(dx * dx + dz * dz);
+            const safe = if (map) |m| m.threatAt(p.position) <= 1 else true;
+            if (safe != best_safe and !safe) continue;
+            if (safe == best_safe and d >= best_d) continue;
+            best = p.id;
+            best_safe = safe;
+            best_d = d;
+        }
+        if (best) |pid| w.orderColonize(e.id, pid);
     }
 }
 
@@ -1086,6 +1121,31 @@ test "ai: a mission AIP without a build list builds nothing, so resources given 
     try testing.expectEqual(@as(usize, 0), haveCount(&w, 1, "con"));
     try testing.expectEqual(@as(usize, 0), haveCount(&w, 1, "war"));
     try testing.expectApproxEqAbs(@as(f32, 1500), w.teams[1].dilithium, 0.01);
+}
+
+test "ai: an idle colony ship colonises the nearest free planet it may" {
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    w.pop_levels = .{ 0, 300, 600, 900, 1200 };
+    const planet: types.ObjectType = .{ .odf = "p", .kind = .planet, .max_health = 1, .radius = 200, .colonizable = true, .civ_level = 2 };
+    const barren: types.ObjectType = .{ .odf = "b", .kind = .planet, .max_health = 1, .radius = 200 };
+    const pods = [_]types.Special{.{ .odf = "pod", .effect_class = "ColonizerPod", .kind = .colonize, .range = 1000, .cooldown = 1, .need_target = true, .value = 120, .pod_orbit = 150 }};
+    const colony: types.ObjectType = .{ .odf = "c", .kind = .ship, .max_health = 100, .colony_ship = true, .specials = &pods, .costs = .{ .crew = 100 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
+    _ = try w.spawn(world_mod.makeEntity(&barren, 0, .{ 1000, 0, 0 }, 0, "b"));
+    const taken = try w.spawn(world_mod.makeEntity(&planet, 0, .{ -1500, 0, 0 }, 0, "t"));
+    w.get(taken).?.colonized_by = 2;
+    const far = try w.spawn(world_mod.makeEntity(&planet, 0, .{ 0, 0, 5000 }, 0, "f"));
+    const near = try w.spawn(world_mod.makeEntity(&planet, 0, .{ 0, 0, -3000 }, 0, "n"));
+    const c = try w.spawn(world_mod.makeEntity(&colony, 1, .{ 0, 0, 0 }, 0, "c"));
+    _ = far;
+    // Not a computer player's: it waits for orders.
+    colonizeWhenIdle(&w, 1);
+    try testing.expect(w.get(c).?.duty == .none);
+    w.ai[1] = .{};
+    colonizeWhenIdle(&w, 1);
+    // Not the barren one, nor another team's colony: the nearest free one.
+    try testing.expectEqual(world_mod.Duty.colonize, w.get(c).?.duty);
+    try testing.expectEqual(near, w.get(c).?.duty_target);
 }
 
 test "instant action: build list and strategy files by difficulty" {

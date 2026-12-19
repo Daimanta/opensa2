@@ -187,7 +187,8 @@ pub const Scheduler = struct {
 };
 
 /// AI_Team::Add_Agent: what a craft becomes to the scheduler. Starbases
-/// (`is_starbase`, the 8472 mothership too) take no part; construction
+/// (`is_starbase`) take no part (the 8472 mothership is an agent, but
+/// cannot bid: canBid); construction
 /// ships, freighters and cargo ships (Entity flags 0x40, 0x80,
 /// 0x80000000) are escorted; every other craft, stations included, is an
 /// agent.
@@ -201,11 +202,13 @@ fn role(e: *const Entity) enum { none, agent, escorted } {
 }
 
 /// STGoal::Pretest_Bid (0x415030): embryos (IsEvolver), mining stations
-/// (flag 0x200000) and crafts not yet built or dying cannot bid.
+/// (flag 0x200000), starbases (flag 0x400: anything built as a Starbase,
+/// the 8472 mothership too, so the computer never sends it on a goal)
+/// and crafts not yet built or dying cannot bid.
 fn canBid(e: *const Entity) bool {
     const t = e.object_type orelse return false;
     if (!e.alive or !e.complete()) return false;
-    if (t.evolver or t.kind == .mining) return false;
+    if (t.evolver or t.kind == .mining or t.kind == .starbase or t.starbase_class) return false;
     return true;
 }
 
