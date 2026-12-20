@@ -93,11 +93,15 @@ pub fn orderCapture(self: *World, id: u32, target_id: u32) void {
 }
 
 /// A capture's tick (TransportAttack): on an ally or a ship already
-/// taken it ends; when a party can go (CanStartTransportingTo: crew
+/// taken it ends, but a transporter already beaming keeps going
+/// (TransportAttack ends the command without Craft::StopTransport, and
+/// TransporterSimulate beams on to a friend until it is full): the
+/// captured ship is crewed. When a party can go (CanStartTransportingTo: crew
 /// above 9, the target's shields down, in transporter range) the ship
 /// holds and beams (Attack returns early: no firing); otherwise it
 /// attacks as ordered.
 pub fn updateCapture(self: *World, e: *Entity) void {
+    const was_beaming = e.beaming;
     e.beaming = false;
     if (!e.capture) return;
     const id = e.attack orelse {
@@ -114,6 +118,12 @@ pub fn updateCapture(self: *World, e: *Entity) void {
         e.capture = false;
         e.attack = null;
         e.attack_ordered = false;
+        if (was_beaming and t.alive) {
+            const timer = e.capture_timer;
+            self.startDuty(e, .transport);
+            e.duty_target = t.id;
+            e.duty_timer = timer;
+        }
         return;
     }
     // CanStartTransportingTo asks nothing of the target's crew: an enemy

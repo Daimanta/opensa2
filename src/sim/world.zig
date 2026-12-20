@@ -3708,10 +3708,19 @@ test "capture: approach, beam while the shields are down, end once taken; assaul
     w.orderCapture(a, foe);
     try testing.expect(w.get(a).?.capture);
     // Out of transporter range: it closes in, then beams.
-    for (0..30 * tick_rate) |_| w.step();
+    var taken_at: ?usize = null;
+    for (0..30 * tick_rate) |i| {
+        w.step();
+        if (taken_at == null and w.get(foe).?.team == 1) taken_at = i;
+    }
+    try testing.expect(taken_at != null);
     try testing.expectEqual(@as(i32, 1), w.get(foe).?.team);
     try testing.expect(!w.get(a).?.capture);
     try testing.expect(w.get(a).?.attack == null);
+    // The transporter beams on: the captured ship is crewed until the
+    // sender would drop below its red crew level.
+    try testing.expect(w.get(foe).?.crew > 30);
+    try testing.expectEqual(Duty.none, w.get(a).?.duty);
     // An assault ship's attack order is a capture on yellow or red alert
     // (or for a computer player), a plain attack on green.
     const foe2 = try w.spawn(makeEntity(&ship, 2, .{ 0, 0, -800 }, 0, "e2"));
