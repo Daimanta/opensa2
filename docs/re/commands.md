@@ -108,8 +108,13 @@ and patrol.
 
 ## Crew
 
-The team's crew grows at the race's `crewAccumulationRate` per starbase up
-to its capacity (stations' `maximumCrew`, `maxCrewGain` over their life);
+The team's crew grows at the race's `crewAccumulationRate` per finished
+starbase, for as long as it stands (Starbase::Simulate 0x4bdb10), up to
+its capacity: STARTING_CREW_CAPACITY plus the `maxCrewGain` of each
+starbase it owns (StarbaseClass default 3000) and each planet it holds
+(PlanetClass default 10000), added and removed in their SetTeam and
+ClearTeam through Team::AddCrewCapacity. A station's `maximumCrew` is only
+its own complement;
 building costs `crewCost`; damage and missing life support kill crew; a
 ship without crew is disabled. Per race (`other/<race>.odf`):
 
