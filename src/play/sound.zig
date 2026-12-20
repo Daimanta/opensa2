@@ -56,7 +56,7 @@ pub fn playWorldSounds(m: *MapState) void {
     for (m.world.towed.items) |id| {
         const t = m.world.get(id) orelse continue;
         if (t.team != 1) continue;
-        const race = if (t.object_type) |ot| (if (ot.race.len > 0) ot.race else m.player_race) else m.player_race;
+        const race = if (t.race().len > 0) t.race() else m.player_race;
         announce("FerengiArrives", t.team, toRender(t.position), race);
     }
     // Species 8472 embryos (Evolver::StartBuild, CancelBuild, FinishBuild):
@@ -67,7 +67,7 @@ pub fn playWorldSounds(m: *MapState) void {
         const e = m.world.getConst(b.builder) orelse continue;
         const et = e.object_type orelse continue;
         if (!et.evolver) continue;
-        const race = if (et.race.len > 0) et.race else m.player_race;
+        const race = if (e.race().len > 0) e.race() else m.player_race;
         const sp = spatial(toRender(e.position));
         switch (b.kind) {
             .embryo_begin => announce("ShipUpgradeBegin", e.team, toRender(e.position), race),
@@ -205,7 +205,9 @@ pub fn saveEventLocation(at: math.Vec3) void {
     state.event_next = 0;
 }
 
-/// A unit's voice response (events.dat), for team-1 units.
+/// A unit's voice response (events.dat), for team-1 units, in its current
+/// race (GameEvent::TriggerEvent with no race takes the object's
+/// [+0xfc], which capture swaps): a captured ship speaks for its captors.
 pub fn voice(m: *MapState, placed_index: usize, kind: enum { select, move, attack }) void {
     const a = if (state.audio) |*x| x else return;
     const e = &m.world.entities.items[m.placed.items[placed_index].entity];
@@ -216,5 +218,5 @@ pub fn voice(m: *MapState, placed_index: usize, kind: enum { select, move, attac
         .move => t.event_move,
         .attack => t.event_attack,
     };
-    a.playEvent(event, if (t.race.len > 0) t.race else m.player_race, 0.9);
+    a.playEvent(event, if (e.race().len > 0) e.race() else m.player_race, 0.9);
 }

@@ -167,7 +167,7 @@ pub fn hudClick(b: HudButton) void {
                         .yellow => t.event_yellow_alert,
                         .green => t.event_green_alert,
                     };
-                    const race = if (t.race.len > 0) t.race else m.player_race;
+                    const race = if (e.race().len > 0) e.race() else m.player_race;
                     if (own.len > 0) {
                         if (state.audio) |*a| a.playEvent(own, race, 0.9);
                     } else announce(switch (lv) {

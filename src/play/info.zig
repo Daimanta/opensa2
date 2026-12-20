@@ -211,10 +211,11 @@ pub fn drawInfoSingle(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim
         }
     }
     // Race emblem (RaceIcon::Render): sprite "<race>_icon" from
-    // gui_global.spr, tinted with the unit's team colour.
-    if (t.race.len > 0) if (k.race) |rk| if (hd.rect(rk)) |r| {
+    // gui_global.spr, tinted with the unit's team colour. The unit's
+    // current race ([obj+0xfc]): a captured one shows its captors'.
+    if (e.race().len > 0) if (k.race) |rk| if (hd.rect(rk)) |r| {
         var nb: [40]u8 = undefined;
-        if (std.fmt.bufPrint(&nb, "{s}_icon", .{t.race})) |name| {
+        if (std.fmt.bufPrint(&nb, "{s}_icon", .{e.race()})) |name| {
             _ = hd.drawSprite(u, std.ascii.lowerString(nb[0..name.len], name), offset(panel, r), .{ team[0], team[1], team[2], 1 });
         } else |_| {}
     };
