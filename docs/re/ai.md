@@ -591,6 +591,24 @@ each aimed at a stall the original cannot get out of (ai.State.style;
   Borg) builds towards a recycling station, once it has a shipyard and
   can pay for the whole way there, so World.aiRecycleResources can
   trade its dilithium for metal.
+- Elements the tech tree does not allow yet are passed over (a lost
+  starting scout needs a shipyard further down the list).
+- Medium and hard (aibuild.Tactics.forPlayer; easy stays as it was):
+  - Another shipyard: when the walk waits on a ship no producer is free
+    for (code 7) and the team has the producer's price twice over, an
+    idle construction ship puts up another one at home (up to 3).
+  - Another starbase for crew: when the walk waits on crew (code 1) and
+    the team has a starbase's price twice over, likewise (up to 3).
+    Crew comes only from starbases (the race's crewAccumulationRate
+    each) and colonies, so building faster than that leaves resources
+    unspent; hard, which pays 60% and builds in 70% of the time, hits
+    it first.
+  - Tested in simrun (12 games: two maps, both starts, three seeds,
+    against the same AI without it): medium with the shipyard won 12 of
+    12 at 40 minutes and 10 at 60; hard with both won 12 and 12.
+    Colonising every free safe planet (`colonize`, off) and the
+    starbase alone made no difference. `SIMRUN_TACTICS<team>=colonize,
+    crew_base,extra_yard` adds strategies to a simrun team.
 
 On mp04pie (four races, medium) the OpenSA2 Borg place their shipyard
 and reach tech 2 within three minutes; the original's stay at tech 1.

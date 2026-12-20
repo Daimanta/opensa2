@@ -39,7 +39,40 @@ const Ctx = struct {
     style: Style = .original,
     /// OpenSA2: what is kept back for a mining station (see update).
     reserve: ?economy.Resources = null,
+    tactics: Tactics = .{},
 };
+
+/// OpenSA2 strategies beyond the build list, for crew: a team's crew comes
+/// only from starbases (the race's crewAccumulationRate each) and colonies
+/// (up to 4x that at heavy population), so building faster than crew comes
+/// in leaves resources unspent.
+pub const Tactics = struct {
+    /// Keep a colony ship going while free, safe planets remain.
+    colonize: bool = false,
+    /// Short of crew but rich: another starbase (up to max_starbases).
+    crew_base: bool = false,
+    /// Waiting on a busy shipyard but rich: another one (up to max_yards).
+    extra_yard: bool = false,
+
+    /// What an OpenSA2 computer player uses on top of `extra`: medium and
+    /// hard get another shipyard and the crew starbase (in simulations,
+    /// 12-game sets against the same AI without them: medium with the
+    /// yard won 12 of 12 at 40 minutes and 10 at 60; hard with both 12 and
+    /// 12). Colonising more made no difference and stays off; easy stays
+    /// as it was.
+    pub fn forPlayer(style: Style, difficulty: u8, extra: Tactics) Tactics {
+        var t = extra;
+        if (style == .opensa2 and difficulty >= 4) {
+            t.extra_yard = true;
+            t.crew_base = true;
+        }
+        return t;
+    }
+};
+
+const max_yards = 3;
+
+const max_starbases = 3;
 
 /// ai.Style (ai.zig imports this file, so it is passed in as a value).
 pub const Style = enum(u8) { original, opensa2 };
@@ -145,8 +178,8 @@ fn needsConstructor(t: *const types.ObjectType) bool {
 
 /// One AIP::Update for `team` with `list` (its build list) and `plan`
 /// (the strategy: checkTechnologyAvailable, the resource tendencies).
-pub fn update(w: *World, table: *types.Table, b: *Building, team: i32, list: []const aip.BuildItem, list_name: []const u8, plan: ?*const aip.Plan, map: ?*const strategic.Map, style: Style) void {
-    var ctx: Ctx = .{ .plan = plan, .map = map, .style = style };
+pub fn update(w: *World, table: *types.Table, b: *Building, team: i32, list: []const aip.BuildItem, list_name: []const u8, plan: ?*const aip.Plan, map: ?*const strategic.Map, style: Style, tactics: Tactics) void {
+    var ctx: Ctx = .{ .plan = plan, .map = map, .style = style, .tactics = tactics };
     // OpenSA2 computer players with no mining station left keep back the
     // price of the list's first one from everything else, so they can
     // always build it again (the original can spend the last of it and
@@ -244,6 +277,9 @@ pub fn update(w: *World, table: *types.Table, b: *Building, team: i32, list: []c
     if (style == .opensa2) {
         planetCollector(w, b, team);
         mineWhatIsShort(w, table, b, team, list, idle[0..n_idle], ctx);
+        if (ctx.tactics.colonize) colonizeMore(w, table, team, idle[0..n_idle], ctx);
+        if (ctx.tactics.crew_base) crewStarbase(w, table, b, team, list, idle[0..n_idle], ctx);
+        if (ctx.tactics.extra_yard) extraYard(w, table, b, team, list, idle[0..n_idle], ctx);
     }
 }
 
@@ -453,6 +489,126 @@ fn mineWhatIsShort(w: *World, table: *types.Table, b: *Building, team: i32, list
         if (!newResourceBase(w, b, team, k, mt, ctx)) return;
         _ = buildStation(w, table, b, team, e, mt, name, @intCast(k), ctx);
         return;
+    }
+}
+
+/// How many of `t` the team has: alive (built or going up), on a
+/// construction ship's job, or in a production queue.
+fn ownedOrComing(w: *const World, team: i32, t: *const types.ObjectType) u32 {
+    var n: u32 = 0;
+    for (w.entities.items) |*e| {
+        if (!e.alive or e.team != team) continue;
+        if (e.object_type == t) n += 1;
+        if (e.job) |j| if (j.object_type == t) {
+            n += 1;
+        };
+        for (e.queue) |q| if (q == t) {
+            n += 1;
+        };
+    }
+    return n;
+}
+
+/// Tactics.colonize: while there are more free planets the team could
+/// safely colonise than colony ships on the way, an idle producer that
+/// can build one does.
+fn colonizeMore(w: *World, table: *types.Table, team: i32, idle: []const u32, ctx: Ctx) void {
+    var free: u32 = 0;
+    for (w.entities.items) |*p| {
+        if (!p.alive) continue;
+        const pt = p.object_type orelse continue;
+        if (pt.kind != .planet or !pt.colonizable or p.colonized_by >= 0) continue;
+        if (w.activeColonizer(p) != 0) continue;
+        if (ctx.map) |m| if (m.threatAt(p.position) > 1) continue;
+        free += 1;
+    }
+    if (free == 0) return;
+    for (idle) |id| {
+        const e = w.get(id) orelse continue;
+        const bt = e.object_type orelse continue;
+        for (bt.build_items) |item| {
+            const name = stem(item);
+            const t = table.get(name) catch continue;
+            if (t.missing or !t.colony_ship) continue;
+            if (ownedOrComing(w, team, t) >= free) return;
+            if (!w.techAllows(team, name)) continue;
+            if (shortOf(w.teams[@intCast(team)], w.teamCost(team, t)) != null) return;
+            _ = w.queueBuild(table, e.id, name) catch continue;
+            return;
+        }
+    }
+}
+
+/// Tactics.crew_base: a team the build list keeps waiting on crew (stop 1)
+/// that has a starbase's price and as much again to spare has an idle
+/// construction ship put up another starbase at its home base: each adds
+/// the race's crew rate and maxCrewGain of capacity.
+fn crewStarbase(w: *World, table: *types.Table, b: *Building, team: i32, list: []const aip.BuildItem, idle: []const u32, ctx: Ctx) void {
+    if (b.stop != 1) return;
+    const name, const t = for (list) |item| {
+        const x = table.get(stem(item.odf)) catch continue;
+        if (!x.missing and x.class_kind == .starbase and !x.movement.canMove()) break .{ stem(item.odf), x };
+    } else return;
+    if (ownedOrComing(w, team, t) >= max_starbases) return;
+    // One at a time.
+    for (w.entities.items) |*o| {
+        if (!o.alive or o.team != team) continue;
+        if (o.job) |j| if (j.object_type == t) return;
+        if (o.object_type == t and !o.complete()) return;
+    }
+    const cost = w.teamCost(team, t);
+    var twice = cost;
+    twice.dilithium *= 2;
+    twice.metal *= 2;
+    twice.latinum *= 2;
+    twice.biomatter *= 2;
+    twice.crew = cost.crew;
+    twice.officers = cost.officers;
+    if (shortOf(w.teams[@intCast(team)], twice) != null) return;
+    if (!w.techAllows(team, name)) return;
+    for (idle) |id| {
+        const e = w.get(id) orelse continue;
+        const bt = e.object_type orelse continue;
+        if (!canBuild(bt, name) or !bt.movement.canMove() or World.buildsInPlace(bt)) continue;
+        if (buildStation(w, table, b, team, e, t, name, 0, ctx)) return;
+    }
+}
+
+/// Whether the team has `cost` twice over in its stores (crew and
+/// officers once).
+fn richFor(w: *const World, team: i32, cost: economy.Resources) bool {
+    var twice = cost;
+    twice.dilithium *= 2;
+    twice.metal *= 2;
+    twice.latinum *= 2;
+    twice.biomatter *= 2;
+    return shortOf(w.teams[@intCast(team)], twice) == null;
+}
+
+/// Tactics.extra_yard: the build list waits on a ship no producer is free
+/// for (stop 7) while the team has the price of the station that builds
+/// it twice over: an idle construction ship puts up another one at home.
+fn extraYard(w: *World, table: *types.Table, b: *Building, team: i32, list: []const aip.BuildItem, idle: []const u32, ctx: Ctx) void {
+    if (b.stop != 7 or b.stop_at >= list.len) return;
+    const ship = stem(list[b.stop_at].odf);
+    const st = table.get(ship) catch return;
+    if (!st.movement.canMove()) return;
+    const name, const t = for (list) |item| {
+        const x = table.get(stem(item.odf)) catch continue;
+        if (!x.missing and needsConstructor(x) and canBuild(x, ship)) break .{ stem(item.odf), x };
+    } else return;
+    if (ownedOrComing(w, team, t) >= max_yards) return;
+    for (w.entities.items) |*o| {
+        if (!o.alive or o.team != team) continue;
+        if (o.job) |j| if (j.object_type == t) return;
+        if (o.object_type == t and !o.complete()) return;
+    }
+    if (!richFor(w, team, w.teamCost(team, t)) or !w.techAllows(team, name)) return;
+    for (idle) |id| {
+        const e = w.get(id) orelse continue;
+        const bt = e.object_type orelse continue;
+        if (!canBuild(bt, name) or !bt.movement.canMove() or World.buildsInPlace(bt)) continue;
+        if (buildStation(w, table, b, team, e, t, name, 0, ctx)) return;
     }
 }
 
@@ -904,14 +1060,14 @@ test "aibuild: the walk stops at the first element it cannot afford, and build_m
     var b: Building = .{};
     // "big" cannot be paid for, so the scout after it waits.
     const blocked = [_]aip.BuildItem{ .{ .odf = "scout", .count = 1 }, .{ .odf = "big", .count = 1 }, .{ .odf = "scout", .count = 2 } };
-    update(&w, &table, &b, 1, &blocked, "a", null, null, .original);
+    update(&w, &table, &b, 1, &blocked, "a", null, null, .original, .{});
     try testing.expectEqual(@as(usize, 1), countOf(&w, 1, "scout"));
     try testing.expectEqual(@as(usize, 0), countOf(&w, 1, "big"));
     // Counts add up over the list: the first element is met by the scout
     // there is, the second orders one more.
     var b2: Building = .{};
     const more = [_]aip.BuildItem{ .{ .odf = "scout", .count = 1 }, .{ .odf = "scout", .count = 1 } };
-    update(&w, &table, &b2, 1, &more, "b", null, null, .original);
+    update(&w, &table, &b2, 1, &more, "b", null, null, .original, .{});
     try testing.expectEqual(@as(usize, 2), countOf(&w, 1, "scout"));
     try testing.expectEqual(@as(u16, 0), b2.built[0]);
     try testing.expectEqual(@as(u16, 1), b2.built[1]);
@@ -922,7 +1078,7 @@ test "aibuild: the walk stops at the first element it cannot afford, and build_m
     _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 2400, 0, 0 }, 0, "y4"));
     var b3: Building = .{};
     const capped = [_]aip.BuildItem{ .{ .odf = "scout", .count = 5, .build_max = 1 }, .{ .odf = "scout", .count = 1 } };
-    update(&w, &table, &b3, 1, &capped, "c", null, null, .original);
+    update(&w, &table, &b3, 1, &capped, "c", null, null, .original, .{});
     try testing.expectEqual(@as(usize, 4), countOf(&w, 1, "scout"));
     try testing.expectEqual(@as(u16, 1), b3.built[0]);
 }
@@ -952,7 +1108,7 @@ test "aibuild: OpenSA2 players go on past an element the tech tree does not allo
         w.setStartingResources(.{ .dilithium = 1000 });
         _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y"));
         var b: Building = .{};
-        update(&w, &table, &b, 1, &list, "a", null, null, style);
+        update(&w, &table, &b, 1, &list, "a", null, null, style, .{});
         try testing.expectEqual(@as(usize, 0), countOf(&w, 1, "scout"));
         // The original waits on the scout; ours builds the cutter.
         try testing.expectEqual(@as(usize, if (style == .opensa2) 1 else 0), countOf(&w, 1, "cutter"));
@@ -980,7 +1136,7 @@ test "aibuild: OpenSA2 players hold back a mining station's price only when they
         _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y"));
         if (has_mine) _ = try w.spawn(world_mod.makeEntity(&mine, 1, .{ 3000, 0, 0 }, 0, "m"));
         var b: Building = .{};
-        update(&w, &table, &b, 1, &list, "a", null, null, .opensa2);
+        update(&w, &table, &b, 1, &list, "a", null, null, .opensa2, .{});
         try testing.expectEqual(@as(usize, if (has_mine) 1 else 0), countOf(&w, 1, "cutter"));
     }
 }
@@ -1003,7 +1159,7 @@ test "aibuild: a station goes to the first free spot of the spiral around the st
     const rig = try w.spawn(world_mod.makeEntity(&con, 1, .{ 900, 0, 200 }, 0, "c"));
     var b: Building = .{};
     const list = [_]aip.BuildItem{.{ .odf = "yard", .count = 1 }};
-    update(&w, &table, &b, 1, &list, "a", null, null, .original);
+    update(&w, &table, &b, 1, &list, "a", null, null, .original, .{});
     try testing.expect(b.bases[0].valid);
     try testing.expectEqual(@as(f32, 100), b.bases[0].x);
     const j = w.get(rig).?.job orelse return error.TestUnexpectedResult;
@@ -1012,4 +1168,38 @@ test "aibuild: a station goes to the first free spot of the spiral around the st
     const fz = (j.site[2] - 200) / 65;
     try testing.expectEqual(@round(fx), fx);
     try testing.expectEqual(@round(fz), fz);
+}
+
+test "aibuild: Tactics.extra_yard puts up another shipyard when the list waits on a busy one" {
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    const con_items = [_][]const u8{"yard"};
+    const yard_items = [_][]const u8{"cutter"};
+    const mv: types.Movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 };
+    const con: types.ObjectType = .{ .odf = "con", .kind = .ship, .max_health = 100, .build_time = 1, .build_items = &con_items, .movement = mv };
+    const yard: types.ObjectType = .{ .odf = "yard", .kind = .shipyard, .max_health = 500, .build_time = 1, .build_items = &yard_items, .costs = .{ .dilithium = 100 } };
+    const cutter: types.ObjectType = .{ .odf = "cutter", .kind = .ship, .max_health = 50, .build_time = 100, .costs = .{ .dilithium = 10 }, .movement = mv };
+    const base: types.ObjectType = .{ .odf = "base", .kind = .starbase, .max_health = 500 };
+    for ([_]*const types.ObjectType{ &con, &yard, &cutter, &base }) |t| try table.map.put(table.arena.allocator(), t.odf, @constCast(t));
+    const list = [_]aip.BuildItem{ .{ .odf = "yard", .count = 1 }, .{ .odf = "cutter", .count = 3 } };
+    for ([_]bool{ false, true }) |on| {
+        var w = World.init(testing.allocator, 9);
+        defer w.deinit();
+        w.table = &table;
+        w.setStartingResources(.{ .dilithium = 1000 });
+        _ = try w.spawn(world_mod.makeEntity(&base, 1, .{ 100, 0, 200 }, 0, "b"));
+        const rig = try w.spawn(world_mod.makeEntity(&con, 1, .{ 900, 0, 200 }, 0, "c"));
+        const yard_id = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 100, 0, 600 }, 0, "y"));
+        var b: Building = .{};
+        // The yard takes one cutter; the other two wait on it (stop 7).
+        update(&w, &table, &b, 1, &list, "a", null, null, .opensa2, .{ .extra_yard = on });
+        try testing.expectEqual(@as(usize, 1), w.get(yard_id).?.queueLen());
+        try testing.expectEqual(@as(u8, 7), b.stop);
+        const job = w.get(rig).?.job;
+        if (on) {
+            try testing.expect(job != null and job.?.object_type == &yard);
+        } else try testing.expect(job == null);
+    }
 }

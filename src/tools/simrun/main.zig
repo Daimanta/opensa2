@@ -126,6 +126,21 @@ pub fn main(init: std.process.Init) !void {
             if (init.environ_map.get("SIMRUN_STYLE") != null) for (&world.ai) |*x| if (x.*) |*st| {
                 st.style = .opensa2;
             };
+            // SIMRUN_TACTICS<team>=colonize,crew_base: OpenSA2 strategies
+            // for that team (aibuild.Tactics).
+            for (1..3) |team| {
+                var key_buf: [24]u8 = undefined;
+                const key = std.fmt.bufPrint(&key_buf, "SIMRUN_TACTICS{d}", .{team}) catch continue;
+                const v = init.environ_map.get(key) orelse continue;
+                const st = &(world.ai[team] orelse continue);
+                var it = std.mem.tokenizeScalar(u8, v, ',');
+                while (it.next()) |name| {
+                    inline for (@typeInfo(sim.aibuild.Tactics).@"struct".field_names) |f| {
+                        if (std.mem.eql(u8, name, f)) @field(st.tactics, f) = true;
+                    }
+                }
+                std.debug.print("team {d} tactics: {s}\n", .{ team, v });
+            }
         } else {
             try sim.loadMap(&world, &table, &map);
             world.setStartingResources(sim.economy.default_starting);

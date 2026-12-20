@@ -86,6 +86,10 @@ pub const State = struct {
     map_due: u64 = 0,
     /// The tick of the last round (hits since then call for help).
     last_think: u64 = 0,
+    /// OpenSA2 strategies on top of the build list and the defaults for
+    /// the style and difficulty (aibuild.Tactics.forPlayer); simrun sets
+    /// these to try more.
+    tactics: aibuild.Tactics = .{},
 };
 
 /// The strategic maps of `team`: made at the first call, updated every
@@ -483,7 +487,7 @@ fn instantAction(w: *World, table: *types.Table, st: *State, team: i32, home: [3
     st.last_think = w.tick;
     runFleets(w, team, params.scoutRandomlyRatio);
     if (list) |l| {
-        aibuild.update(w, table, &st.building, team, l.build_list, list_name, plan, map, st.style);
+        aibuild.update(w, table, &st.building, team, l.build_list, list_name, plan, map, st.style, aibuild.Tactics.forPlayer(st.style, st.difficulty, st.tactics));
         st.tech_level = st.building.tech_level;
     }
     // Idle freighters and collectors go back to work.

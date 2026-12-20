@@ -67,6 +67,7 @@ pub const placement = @import("placement.zig");
 pub const ai = @import("ai.zig");
 pub const strategic = @import("strategic.zig");
 pub const aigoals = @import("aigoals.zig");
+pub const aibuild = @import("aibuild.zig");
 pub const debrief = @import("debrief.zig");
 pub const techtext = @import("techtext.zig");
 const movement_mod = @import("movement.zig");
