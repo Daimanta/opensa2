@@ -127,6 +127,7 @@ pub fn orderMove(self: *World, id: u32, target: [3]f32) void {
         self.leaveGroup(e);
         e.duty = .none;
         e.self_goal = false;
+        e.impulse_only = false;
         e.post = null;
         e.after_wormhole = null;
         // Plan_A_Path searches a graph where linked wormhole mouths are

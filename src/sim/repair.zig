@@ -445,6 +445,9 @@ pub fn updateRepairWork(self: *World, e: *Entity) void {
     }
     if (e.team < 0 or e.team >= economy.max_teams or self.ai[@intCast(e.team)] == null) return;
     if (!e.movement.canMove() or !t.can_repair or t.max_health <= 0) return;
+    // The game asks only from Stop and Attack: a ship carrying out a move
+    // order (a script's Goto, say) keeps going.
+    if (e.goal != null and !e.self_goal) return;
     if (self.aiShouldRepair(e)) self.orderRepair(e.id);
 }
 

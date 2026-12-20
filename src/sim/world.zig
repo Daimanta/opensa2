@@ -647,6 +647,10 @@ pub const Entity = struct {
     /// Impulse speed set by a mission script (SetImpulseSpeed; 0: the
     /// ship's own): replaces its maximum, above it too (cutscenes).
     impulse_speed: f32 = 0,
+    /// Moving on a mission script's order without warp (Goto with its
+    /// warp flag clear: AI command 4, not 0x2b). A computer player's ship
+    /// then keeps to impulse too, until its next move order.
+    impulse_only: bool = false,
     /// Nebula effects on it this tick (`NebulaFx` bits).
     nebula: u8 = 0,
     /// The speed limit nebulae put on it this tick (-1: none); below its
@@ -2233,6 +2237,13 @@ pub fn loadMap(world: *World, table: *types.Table, map: *const bzn.Bzn) !void {
         if (types.isStation(t.kind)) if (mapCrew(o)) |c| {
             e.crew = c;
         };
+        // Ships too: their class data starts with Craft::Load's float and
+        // then the crew (+0x1dc), held to the full crew (+0x1c4). A crewed
+        // ship saved with none (fed03's wrecks) is derelict from the start
+        // (Craft::CheckDerelict).
+        if (t.kind == .ship) if (mapShipCrew(o)) |c| {
+            e.crew = std.math.clamp(c, 0, crew_mod.maxCrew(&e));
+        };
         _ = try world.spawn(e);
     }
     // Wormholes name their partner by its saved handle (the first value of
@@ -2257,6 +2268,16 @@ fn mapCrew(o: bzn.Object) ?f32 {
     if (v.tag != .f32 or v.data.len != 4) return null;
     const c: f32 = @bitCast(std.mem.readInt(u32, v.data[0..4], .little));
     return if (std.math.isFinite(c) and c > 0 and c < 1e7) c else null;
+}
+
+/// The crew a ship was saved with: the second value of its class data
+/// (Craft::Load, 0x4c2340, reads +0x1c0 and then the crew, +0x1dc).
+fn mapShipCrew(o: bzn.Object) ?f32 {
+    if (o.payload.len < 2) return null;
+    const v = o.payload[1];
+    if (v.tag != .f32 or v.data.len != 4) return null;
+    const c: f32 = @bitCast(std.mem.readInt(u32, v.data[0..4], .little));
+    return if (std.math.isFinite(c) and c >= 0 and c < 1e7) c else null;
 }
 
 const testing = std.testing;
@@ -4493,6 +4514,20 @@ test "map stations keep their saved crew" {
     try testing.expectEqual(@as(?f32, 800), mapCrew(o));
     o.payload = vals[0..5];
     try testing.expectEqual(@as(?f32, null), mapCrew(o));
+}
+
+test "map ships keep their saved crew, none making them derelict" {
+    const half = std.mem.toBytes(@as(u32, @bitCast(@as(f32, 40))));
+    const zero = std.mem.toBytes(@as(u32, 0));
+    const vals = [_]bzn.Value{ .{ .tag = .f32, .data = &zero }, .{ .tag = .f32, .data = &half } };
+    const o: bzn.Object = .{ .odf = "s", .sequence = 0, .position = .{ 0, 0, 0 }, .team = 1, .label = "s", .handle = 0, .transform = @splat(0), .payload = &vals };
+    try testing.expectEqual(@as(?f32, 40), mapShipCrew(o));
+    const wreck = [_]bzn.Value{ .{ .tag = .f32, .data = &zero }, .{ .tag = .f32, .data = &zero } };
+    var w_o = o;
+    w_o.payload = &wreck;
+    try testing.expectEqual(@as(?f32, 0), mapShipCrew(w_o));
+    w_o.payload = wreck[0..1];
+    try testing.expectEqual(@as(?f32, null), mapShipCrew(w_o));
 }
 
 test "one freighter mines a moon at a time; the other waits its turn" {

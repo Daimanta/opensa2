@@ -201,7 +201,10 @@ pub fn warpSuppressed(self: *const World, e: *const Entity) bool {
 
 /// Ships warp when ordered to; computer players' ships on their own.
 pub fn mayWarp(self: *const World, e: *const Entity) bool {
-    return self.allow_warp and (e.warp_ordered or (e.team >= 0 and e.team < economy.max_teams and self.ai[@intCast(e.team)] != null));
+    if (!self.allow_warp) return false;
+    if (e.warp_ordered) return true;
+    if (e.impulse_only) return false;
+    return e.team >= 0 and e.team < economy.max_teams and self.ai[@intCast(e.team)] != null;
 }
 
 pub fn impulseOf(self: *const World, e: *const Entity) f32 {

@@ -1620,14 +1620,18 @@ pub const Game = struct {
         if (eql(u8, name, "Goto")) {
             // With a path the game gives the ship the whole path (AI
             // command 4 or 0x2b with the AiPath): it travels along it.
+            // Its third argument picks warp (0x2b) or impulse (4), 0x4534c0.
+            const warp = args[2] & 0xff != 0;
             if (by_path) {
                 const p = self.path(str(args[1]) orelse return 0) orelse return 0;
                 if (self.entity(h)) |e| if (e.movement.canMove()) {
                     if (self.pathType(p) == 2) self.world.orderRouteLoop(h, p.points) else self.world.orderRoute(h, p.points);
                 };
-                return 0;
-            }
-            if (self.entity(args[1])) |t| self.goTo(h, t.position);
+            } else if (self.entity(args[1])) |t| self.goTo(h, t.position);
+            if (self.entity(h)) |e| if (e.goal != null) {
+                e.impulse_only = !warp;
+                e.warp_ordered = warp;
+            };
             return 0;
         }
         if (eql(u8, name, "Patrol")) {
