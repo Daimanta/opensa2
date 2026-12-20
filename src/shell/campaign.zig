@@ -89,6 +89,34 @@ pub const Progress = struct {
         return .{ .mission = k + 1 };
     }
 
+    /// The MODUSOPERANDI cheat (ShellSettings::GiveAllMissions 0x605fe0):
+    /// every campaign complete, at its last mission. `counts` are the
+    /// campaigns' mission counts.
+    pub fn giveAll(self: *Progress, counts: [4]usize) void {
+        for (&self.reached, &self.complete, counts) |*r, *c, n| {
+            r.* = @intCast(@min(@max(n, 1) - 1, 255));
+            c.* = true;
+        }
+    }
+
+    /// The LINUSISAD00D cheat (ShellSettings::AdvanceOneMission 0x6065d0):
+    /// campaign `c` reaches its next mission (true); at its last one it is
+    /// complete instead, and the first campaign not complete becomes the
+    /// current one (false).
+    pub fn advanceOne(self: *Progress, c: Campaign, count: usize) bool {
+        const i = @backingInt(c);
+        if (self.reached[i] + 1 < count) {
+            self.reached[i] += 1;
+            return true;
+        }
+        self.complete[i] = true;
+        for (self.complete, 0..) |done, k| if (!done) {
+            self.current = @intCast(k);
+            break;
+        };
+        return false;
+    }
+
     /// Tutorial and Federation are always open; the others once the
     /// campaign before them is complete.
     pub fn unlocked(self: Progress, c: Campaign) bool {
@@ -165,6 +193,23 @@ test "finishing missions" {
     try std.testing.expectEqualStrings("Ann", playerName(kept));
     try std.testing.expectEqualStrings("Player", playerName(fresh));
     try std.testing.expectEqualStrings("Player", playerName(""));
+}
+
+test "the campaign cheats" {
+    var p: Progress = .{};
+    try std.testing.expect(p.advanceOne(.federation, 3));
+    try std.testing.expect(p.advanceOne(.federation, 3));
+    try std.testing.expectEqual(@as(u8, 2), p.reached[1]);
+    try std.testing.expect(!p.unlocked(.klingon));
+    // At the last mission: the campaign is complete instead.
+    try std.testing.expect(!p.advanceOne(.federation, 3));
+    try std.testing.expectEqual(@as(u8, 2), p.reached[1]);
+    try std.testing.expect(p.unlocked(.klingon));
+    var q: Progress = .{};
+    q.giveAll(.{ 6, 10, 10, 10 });
+    try std.testing.expectEqual([4]u8{ 5, 9, 9, 9 }, q.reached);
+    try std.testing.expect(q.unlocked(.borg));
+    try std.testing.expect(q.open(.borg, 9));
 }
 
 test parseMissions {

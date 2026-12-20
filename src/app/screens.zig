@@ -56,7 +56,14 @@ pub fn openSingle() void {
     };
     sp.audio = if (state.audio) |*a| a else null;
     sp.button_gain = armada.settings.Settings.gain(state.settings.button_volume);
+    sp.on_progress = cheatProgress;
     stack.push(.{ .single = sp });
+}
+
+/// A shell cheat code changed the campaign progress: keep and save it.
+fn cheatProgress(p: armada.campaign.Progress) void {
+    state.progress = p;
+    mission.saveProgress();
 }
 
 pub fn openAdLog(r: play.Report) bool {

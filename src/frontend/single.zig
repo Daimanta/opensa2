@@ -143,6 +143,11 @@ pub const Single = struct {
     pressed: ?Button = null,
     button_gain: f32 = 1,
     audio: ?*render.audio.Audio = null,
+    /// The last keys typed, for the shell's cheat codes (as the game's
+    /// dialogs keep them: MapVirtualKey, so letters in upper case).
+    typed: [13]u8 = @splat(0),
+    /// Called when a cheat code changes the progress (to save it).
+    on_progress: ?*const fn (Progress) void = null,
 
     /// Loads everything; the caller keeps the result at a fixed address.
     /// Without `tables` (no binkw32.dll) the campaigns show no videos.
@@ -239,6 +244,27 @@ pub const Single = struct {
     /// Escape: back.
     pub fn keyDown(self: *Single, k: screen.Key) Result {
         return if (k.code == .escape and !k.repeat) self.back() else .none;
+    }
+
+    /// Typing: MODUSOPERANDI on the campaign screen opens every mission
+    /// (SingleDlgProc, GiveAllMissions); LINUSISAD00D in mission select
+    /// opens the open campaign's next one (MissionSelectDlgProc,
+    /// AdvanceOneMission).
+    pub fn char(self: *Single, c: u32) void {
+        const k: u8 = if (c < 128 and std.ascii.isAlphanumeric(@intCast(c))) std.ascii.toUpper(@intCast(c)) else 0;
+        std.mem.copyForwards(u8, self.typed[0 .. self.typed.len - 1], self.typed[1..]);
+        self.typed[self.typed.len - 1] = k;
+        if (self.select) |camp| {
+            if (!std.mem.endsWith(u8, &self.typed, "LINUSISAD00D")) return;
+            _ = self.progress.advanceOne(camp, self.missions[@backingInt(camp)].len);
+        } else {
+            if (!std.mem.endsWith(u8, &self.typed, "MODUSOPERANDI")) return;
+            var counts: [4]usize = undefined;
+            for (&counts, self.missions) |*n, m| n.* = m.len;
+            self.progress.giveAll(counts);
+        }
+        self.typed = @splat(0);
+        if (self.on_progress) |f| f(self.progress);
     }
 
     pub fn back(self: *Single) Result {

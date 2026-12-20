@@ -223,7 +223,10 @@ TITLE_COLOR white; button text is sButtonTextColor.
   - Load Game: single_player/load_game, largeright 172×22 at (772−172,
     570). It sets g_shellMode 0x12.
 - **Campaign click.** SetupMission → do_missionSelect.
-- **Cheat.** Typing MODUSOPERANDI calls GiveAllMissions.
+- **Cheat.** Typing MODUSOPERANDI calls GiveAllMissions: every campaign
+  complete, at its last mission. The dialog keeps the last 13 keys
+  (MapVirtualKey, so letters count in either case) and compares them.
+  opensa2: `Single.char`, `Progress.giveAll`.
 
 ### ShellSettings (g_shellSettings 0x7a89a0, save\shell.set)
 
@@ -265,7 +268,9 @@ TITLE_COLOR white; button text is sButtonTextColor.
   - OK: mission_select/ok_button, smallleft 104×22 at (8, 413). With a
     selection it ends the dialog with 1.
   - Cancel: mission_select/cancel_button, smallright at (222 − 104, 413).
-- **Cheat.** LINUSISAD00D calls AdvanceOneMission.
+- **Cheat.** LINUSISAD00D (last 12 keys) calls AdvanceOneMission: the
+  current campaign reaches its next mission, or at its last one is marked
+  complete. opensa2: `Single.char`, `Progress.advanceOne`.
 
 ### End of a mission
 
