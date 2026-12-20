@@ -5109,3 +5109,26 @@ test "planets lose population to hits but are never destroyed; only some ships m
     try testing.expect(pe.alive);
     try testing.expect(pe.population < 400);
 }
+
+test "five ships built to a rally point all stay there" {
+    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 100, .build_time = 3, .radius = 20, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    try table.map.put(table.arena.allocator(), "ship", @constCast(&ship));
+    const yard_items = [_][]const u8{"ship"};
+    const yard: ObjectType = .{ .odf = "yard", .kind = .shipyard, .max_health = 1000, .radius = 100, .build_items = &yard_items };
+    var w = World.init(testing.allocator, 5);
+    defer w.deinit();
+    const y = try w.spawn(makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y"));
+    w.get(y).?.rally = .{ 600, 0, 600 };
+    for (0..5) |_| try w.queueBuild(&table, y, "ship");
+    // The later ones arrive in a crowd round the first; none goes back.
+    for (0..600) |_| w.step();
+    try testing.expectEqual(@as(usize, 6), w.entities.items.len);
+    for (w.entities.items[1..]) |*e| {
+        try testing.expect(World.distance(e.position, .{ 600, 0, 600 }) < 150);
+        try testing.expect(e.goal == null);
+    }
+}

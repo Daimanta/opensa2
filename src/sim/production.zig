@@ -422,9 +422,14 @@ pub fn updateExit(self: *World, e: *Entity) void {
     if (ahead > 0 and b != null and b.?.alive) return;
     e.exit_from = 0;
     e.speed = e.movement.max_speed;
-    // Its post is out here, not where it was made or repaired.
+    // Its post is out here, not where it was made or repaired; sent on
+    // (to the rally point), it has none until it stops, as after a move
+    // order: an old post would call it back when it arrives in a crowd.
     e.post = e.position;
-    if (e.goal == null and e.attack == null) if (e.exit_goal) |g| self.setGoal(e, g);
+    if (e.goal == null and e.attack == null) if (e.exit_goal) |g| {
+        self.setGoal(e, g);
+        e.post = null;
+    };
     e.exit_goal = null;
 }
 
