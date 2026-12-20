@@ -1947,6 +1947,7 @@ pub const World = struct {
     pub const sendParty = crew_mod.sendParty;
     pub const updateBoarding = crew_mod.updateBoarding;
     pub const updateCrew = crew_mod.updateCrew;
+    pub const crewCapacity = crew_mod.crewCapacity;
     // repair.zig
     pub const orderRepair = repair_mod.orderRepair;
     pub const orderPriorityRepair = repair_mod.orderPriorityRepair;
@@ -2869,7 +2870,7 @@ test "economy details: tech requirements, crew growth, officers, latinum" {
     const banned: ObjectType = .{ .odf = "banned", .kind = .ship, .max_health = 100 };
     for ([_]*const ObjectType{ &freighter, &yard, &banned }) |t| try table.map.put(table.arena.allocator(), t.odf, @constCast(t));
     const items = [_][]const u8{ "yard", "banned", "fr" };
-    const base: ObjectType = .{ .odf = "base", .kind = .starbase, .max_health = 1000, .build_items = &items, .max_crew = 1000, .crew_gain = 50, .dock_rates = .{ 0, 25, 0, 0 } };
+    const base: ObjectType = .{ .odf = "base", .kind = .starbase, .class_kind = .starbase, .max_health = 1000, .build_items = &items, .max_crew = 1000, .crew_gain = 200, .dock_rates = .{ 0, 25, 0, 0 } };
     const nebula: ObjectType = .{ .odf = "lat", .kind = .other, .resource = .{ .amounts = .{ 0, 500, 0, 0 }, .mining_rate = 25, .infinite = false } };
 
     var w = World.init(testing.allocator, 2);
@@ -2884,11 +2885,16 @@ test "economy details: tech requirements, crew growth, officers, latinum" {
     try testing.expect(w.techPossible(1, "yard"));
     try testing.expect(!w.techPossible(1, "banned.odf"));
 
-    // Crew grows by 4/s until the base's 50 are used up.
+    // Crew grows by 4/s for as long as the starbase stands, up to the
+    // capacity: 250 to start with plus the base's maxCrewGain of 200.
     for (0..100) |_| w.step();
     try testing.expectApproxEqAbs(@as(f32, 140), w.teams[1].crew, 0.01);
-    for (0..100) |_| w.step();
-    try testing.expectApproxEqAbs(@as(f32, 150), w.teams[1].crew, 0.01);
+    for (0..1000) |_| w.step();
+    try testing.expectApproxEqAbs(@as(f32, 450), w.teams[1].crew, 0.01);
+    // Without the starbase the capacity drops back and nothing grows.
+    w.get(yard_holder).?.alive = false;
+    try testing.expectApproxEqAbs(@as(f32, 250), w.crewCapacity()[1], 0.01);
+    w.get(yard_holder).?.alive = true;
 
     // Latinum: mined from the nebula, unloaded at the base.
     const neb = try w.spawn(makeEntity(&nebula, 0, .{ 0, 0, 800 }, 0, "n"));

@@ -74,8 +74,7 @@ hash that must be the same twice (and before and after a refactor);
   forces, queued ships). OpenSA2 Borg on mp04pie run short of crew late.
 - Gameplay: shockwave damage to craft; wormhole DisableTimer; edge cases
   of AttackMainEnemyBase, SetCommandWhatWhoWhereVO, GetNearestShipyard;
-  starbase repair placement path; the meaning of `maxCrewGain`
-  (lifetime production is the current model).
+  starbase repair placement path.
 - Looks and sound: weapon-fire animations, docking sounds, selection
   blink, the shockwave's textured ring and fadeFactor, phaser flare and
   ordnance lights.
@@ -347,9 +346,9 @@ Exit criterion: every ship and every shipped map renders recognisably.
       dilithium moons (`miningRate`, `maxDilithium`) and unloading at mining
       stations (`dilithiumTransferRate`), construction ships flying to a
       site and building stations over `buildTime`. Also: tech tree requirements (`techtree/<map>.tt`, else tech1.tt),
-      crew growth from stations (`maxCrewGain` at the race's
-      `crewAccumulationRate`, capacity STARTING_CREW_CAPACITY +
-      `maximumCrew`), officers returned when units die and added by
+      crew growth from starbases (the race's `crewAccumulationRate`,
+      capacity STARTING_CREW_CAPACITY + the `maxCrewGain` of starbases
+      and planets), officers returned when units die and added by
       `officerGain`, latinum mined from latinum nebulae and unloaded at
       starbases (`latinumTransferRate`). Metal: orbital processing facilities (`p_mining`) extract a
       nearby planet's `amtMetal` at `miningRate` x (1 + `miningMultiplier`),
@@ -474,9 +473,9 @@ rules DLL loads (its global constructors use `g_pSI`), then
 `ScriptInit()`. Methods are stubs for now (`ScriptCreate_*` /
 `ScriptGet_*` hand out zeroed blocks), logged on first call.
 
-Open question (deferred): does a station's `maxCrewGain` mean crew
-produced over its lifetime (current model; Federation AI runs out of
-crew after ~15 minutes) or something else?
+Settled: `maxCrewGain` is the crew capacity a starbase or planet gives
+its team (Team::AddCrewCapacity in their SetTeam/ClearTeam), not crew
+produced over its life; starbases add crew for as long as they stand.
 
 - [x] Native `ScriptInterface` in Zig, modelled on `ScriptInterfaceImp`'s
       371 methods, plus the rule runtime (`hot_int`, `timer_int`, ...):

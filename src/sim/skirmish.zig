@@ -8,6 +8,7 @@ const fmath = @import("fmath.zig");
 const Allocator = std.mem.Allocator;
 const odf = @import("../formats/odf.zig");
 const bzn = @import("../formats/bzn.zig");
+const cfg = @import("../formats/cfg.zig");
 const world_mod = @import("world.zig");
 const World = world_mod.World;
 const types = @import("types.zig");
@@ -38,6 +39,40 @@ pub const Player = struct {
 
 pub const ResourceMode = enum(u8) { normal, lots, unlimited };
 
+/// RTS_CFG.h's <EASY|MEDIUM|HARD>_AI_COST_HANDICAP and _SPEED_HANDICAP:
+/// GameObjectClass::Get_*_Cost (0x4cddc0) and Get_Build_Time (0x4ce290)
+/// multiply a computer team's costs and build times by its difficulty's
+/// (Team +0x248: 3 easy, 4 medium, 5 and 6 hard), on top of the AI Resource
+/// Cost and AI Build Time sliders. The defaults are RTS_CFG.h's (the
+/// game's compiled ones are 1.2, 0.75 and 0.5 for both).
+pub const AiHandicap = struct {
+    cost: [3]f32 = .{ 1.2, 0.85, 0.6 },
+    speed: [3]f32 = .{ 1.1, 1.0, 0.7 },
+
+    pub fn fromConfig(config: *const cfg.Config) AiHandicap {
+        var h: AiHandicap = .{};
+        const names = [3][]const u8{ "EASY", "MEDIUM", "HARD" };
+        var buf: [40]u8 = undefined;
+        for (names, 0..) |n, i| {
+            if (config.getFloat(std.fmt.bufPrint(&buf, "{s}_AI_COST_HANDICAP", .{n}) catch continue)) |v| h.cost[i] = @floatCast(v);
+            if (config.getFloat(std.fmt.bufPrint(&buf, "{s}_AI_SPEED_HANDICAP", .{n}) catch continue)) |v| h.speed[i] = @floatCast(v);
+        }
+        return h;
+    }
+
+    /// Sets `team`'s cost and build factors for a computer player.
+    pub fn apply(h: AiHandicap, world: *World, team: usize, difficulty: u8, ai_cost: f32, ai_build: f32) void {
+        const i: ?usize = switch (difficulty) {
+            3 => 0,
+            4 => 1,
+            5, 6 => 2,
+            else => null,
+        };
+        world.cost_factor[team] = ai_cost * (if (i) |k| h.cost[k] else 1);
+        world.build_factor[team] = ai_build * (if (i) |k| h.speed[k] else 1);
+    }
+};
+
 pub const Setup = struct {
     players: []const Player,
     /// sr_normal, sr_lots, sr_unlimited: the race ODF's normal* or lots*
@@ -47,6 +82,8 @@ pub const Setup = struct {
     /// The AI Resource Cost and AI Build Time sliders (0..20, × 0.1).
     ai_cost: f32 = 1,
     ai_build: f32 = 1,
+    /// The difficulty handicaps from RTS_CFG.h.
+    handicap: AiHandicap = .{},
     warp: bool = true,
     shroud: bool = true,
     fog: bool = true,
@@ -156,8 +193,7 @@ pub fn start(world: *World, table: *types.Table, db: *odf.Database, map: *const 
     if (setup.ai) for (2..setup.players.len + 1) |i| {
         const p = setup.players[i - 1];
         world.ai[i] = .{ .difficulty = p.difficulty, .race = ai.raceIndex(p.race), .style = p.style };
-        world.cost_factor[i] = setup.ai_cost;
-        world.build_factor[i] = setup.ai_build;
+        setup.handicap.apply(world, i, p.difficulty, setup.ai_cost, setup.ai_build);
     };
     for (setup.players, 1..) |p, i| {
         world.race_crew[i] = economy.raceCrew(world.gpa, db, raceOdf(p.race).?);
@@ -327,4 +363,23 @@ test "skirmish options: lots, unlimited resources, no warp, no fog" {
     unl.step();
     try testing.expectEqual(@as(f32, 999), unl.teams[1].dilithium);
     try testing.expect(!unl.entities.items[1].seenBy(1));
+}
+
+test "skirmish: computer players' costs and build times follow their difficulty" {
+    var config: cfg.Config = .{};
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try cfg.parse(arena.allocator(), &config, "RTS_CFG.h", "float HARD_AI_COST_HANDICAP = 0.6;\nfloat HARD_AI_SPEED_HANDICAP = 0.7;\nfloat EASY_AI_COST_HANDICAP = 1.3;\n", null);
+    const h = AiHandicap.fromConfig(&config);
+    var w = World.init(std.testing.allocator, 1);
+    defer w.deinit();
+    h.apply(&w, 2, 5, 1, 1);
+    h.apply(&w, 3, 3, 0.5, 2);
+    h.apply(&w, 4, 4, 1, 1);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.6), w.cost_factor[2], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.7), w.build_factor[2], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.65), w.cost_factor[3], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 2.2), w.build_factor[3], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.85), w.cost_factor[4], 1e-6);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), w.build_factor[4], 1e-6);
 }

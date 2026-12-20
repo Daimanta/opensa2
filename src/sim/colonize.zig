@@ -379,6 +379,7 @@ pub fn updateLanding(self: *World, e: *Entity) void {
 ///   0x4b5150): no crew, shields down, the owner hears ColonyLost
 ///   and loses a planet in the log.
 pub fn updatePlanets(self: *World) void {
+    const capacity = self.crewCapacity();
     for (self.entities.items) |*p| {
         if (!p.alive or p.colonized_by < 0 or p.colonized_by >= economy.max_teams) continue;
         const pt = p.object_type orelse continue;
@@ -394,8 +395,9 @@ pub fn updatePlanets(self: *World) void {
         const team: usize = @intCast(p.colonized_by);
         const rate = self.crew_rate[team];
         const heavy = self.pop_levels[4];
+        // Team::AddCrew stops at the team's crew capacity.
         if (heavy > 0) if (self.teamResources(p.colonized_by)) |r| {
-            r.crew += rate * p.population / heavy * 4 * dt;
+            if (r.crew < capacity[team]) r.crew = @min(r.crew + rate * p.population / heavy * 4 * dt, capacity[team]);
         };
         if (p.population < self.pop_levels[1] or self.pop_levels[1] <= 0) continue;
         const most = self.maxPopulation(p);

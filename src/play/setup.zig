@@ -85,6 +85,7 @@ pub fn setup(io: Io, gpa: Allocator, arena: Allocator, environ_map: *const std.p
     var overview: Overview = .{};
     var difficulty_cfg: DifficultyConfig = .{};
     var pop_levels: PopLevels = @splat(0);
+    var ai_handicap: sim.skirmish.AiHandicap = .{};
     var civilian_rate: f32 = 0.2;
     var combat_cfg: sim.CombatCfg = .{};
     var path_cfg: sim.nav.PathConfig = .{};
@@ -99,6 +100,7 @@ pub fn setup(io: Io, gpa: Allocator, arena: Allocator, environ_map: *const std.p
         starting = sim.economy.startingFromConfig(&config);
         max_resources = sim.economy.maxFromConfig(&config);
         overview = Overview.fromConfig(&config);
+        ai_handicap = sim.skirmish.AiHandicap.fromConfig(&config);
         if (config.getFloat("EASY_DAMAGE")) |v| difficulty_cfg.easy_damage = @floatCast(v);
         if (config.getFloat("HARD_DAMAGE")) |v| difficulty_cfg.hard_damage = @floatCast(v);
         if (config.getFloat("EASY_MINING_MODIFIER")) |v| difficulty_cfg.easy_mining = @floatCast(v);
@@ -160,6 +162,7 @@ pub fn setup(io: Io, gpa: Allocator, arena: Allocator, environ_map: *const std.p
         .chunk_cfg = chunk_cfg,
         .difficulty_cfg = difficulty_cfg,
         .pop_levels = pop_levels,
+        .ai_handicap = ai_handicap,
         .civilian_rate = civilian_rate,
         .combat_cfg = combat_cfg,
         .path_cfg = path_cfg,
@@ -599,7 +602,9 @@ pub fn loadMapInner(index: usize) !void {
     world.civilian_rate = state.civilian_rate;
     world.combat_cfg = state.combat_cfg;
     if (state.skirmish) |sk| {
-        try sim.skirmish.start(&world, &state.types, &state.odfs, &bzn, sk);
+        var with_cfg = sk;
+        with_cfg.handicap = state.ai_handicap;
+        try sim.skirmish.start(&world, &state.types, &state.odfs, &bzn, with_cfg);
         world.aips = &state.aip_library;
     } else {
         try sim.loadMap(&world, &state.types, &bzn);

@@ -760,8 +760,7 @@ pub const ObjectType = struct {
     /// every `orbitTime` seconds (class default 45).
     planet_base: bool = false,
     orbit_time: f32 = 45,
-    /// Crew capacity this station adds (`maximumCrew`) and the crew it
-    /// generates over its life (`maxCrewGain`).
+    /// The crew it holds (`maximumCrew`).
     max_crew: f32 = 0,
     /// Crew per second taken from the team while recrewing (`recrewRate`;
     /// the game's CraftClass default is 10).
@@ -838,6 +837,7 @@ pub const ObjectType = struct {
     percent_nebula_warn: f32 = 0.3,
     /// Sensor range (`rangeScan`; craft and stations inherit 800).
     range_scan: f32 = 0,
+    /// Starbases and planets: crew capacity they give their team (`maxCrewGain`).
     crew_gain: f32 = 0,
     /// Officer capacity it adds when finished (`officerGain`).
     officer_gain: f32 = 0,
@@ -1187,7 +1187,15 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
     t.repair_rate = obj.getFloat("repairRate") orelse 0;
     t.can_repair = obj.getBool("can_repair") orelse true;
     t.range_scan = obj.getFloat("rangeScan") orelse 0;
-    t.crew_gain = obj.getFloat("maxCrewGain") orelse 0;
+    // StarbaseClass reads maxCrewGain into +0x4c0 (default 3000),
+    // PlanetClass into +0x4a0 (default 10000): crew capacity the object
+    // gives its team while it holds it (SetTeam/ClearTeam call
+    // Team::AddCrewCapacity).
+    t.crew_gain = obj.getFloat("maxCrewGain") orelse switch (t.class_kind) {
+        .starbase => 3000,
+        .planet => 10000,
+        else => 0,
+    };
     t.officer_gain = obj.getFloat("officerGain") orelse 0;
     const phys_file = if (opts.trek_physics) obj.getString("trekPhysicsFile") orelse obj.getString("physicsFile") else obj.getString("physicsFile");
     if (phys_file) |phys_name| {

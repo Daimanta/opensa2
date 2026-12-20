@@ -82,6 +82,14 @@ The options screens' slider positions map to these:
   constants scale costs per AI team's own difficulty (Team +0x248,
   GameObjectClass::Get_Dilithium_Cost 0x4cddc0) in Instant Action and
   multiplayer. The profile's +0x1c/+0x20 feed SetupDefaultGame.
+  Get_Dilithium_Cost: factor = getResourceCostSlider × the difficulty's
+  COST_HANDICAP for an AI team (Team +0x24d) whose +0x248 is 3 easy, 4
+  medium, 5 or 6 hard, unless g_game_type says it is a mission; then ×
+  GetUnitCostModifier × the class cost, truncated. Get_Build_Time does the
+  same with the build slider and SPEED_HANDICAP (no game type check).
+  RTS_CFG.h sets 1.2/1.1 easy, 0.85/1.0 medium, 0.6/0.7 hard (compiled:
+  1.2, 0.75, 0.5). opensa2 applies them to skirmish computer players
+  (`skirmish.AiHandicap`).
 
 ## opensa2
 

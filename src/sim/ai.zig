@@ -293,16 +293,19 @@ fn attack(w: *World, st: *State, team: i32, home: [3]f32) void {
 
 // ------------------------------------------------------------ instant action
 
-/// A team's strength for choosing strategies: what its ships and
-/// stations cost (as SaveCurrentStrength counts).
+/// A team's strength for choosing strategies: the class maxHealth of its
+/// ships and stations added up, as AI::Compute_Basic_AI_Statistics
+/// (0x44b920) keeps it in strength_team_N (the same sum the mission
+/// host keeps). We used to add up build costs, which ranks a team by
+/// what it spent instead of what it fields and sent medium and hard
+/// players back to defending far more often than the original.
 fn strength(w: *const World, team: usize) f32 {
     var s: f32 = 0;
     for (w.entities.items) |*e| {
         if (!e.alive or e.team != @as(i32, @intCast(team))) continue;
         const t = e.object_type orelse continue;
         if (t.kind != .ship and !types.isStation(t.kind)) continue;
-        const c = t.costs;
-        s += c.dilithium + c.metal + c.latinum + c.biomatter;
+        s += t.max_health;
     }
     return s;
 }

@@ -387,24 +387,39 @@ pub fn updateBoarding(self: *World) void {
     }
 }
 
-/// Teams gain crew from stations that generate it (`maxCrewGain` over
-/// their life, at the race's `crewAccumulationRate` per second), up to
-/// their capacity: STARTING_CREW_CAPACITY plus the stations'
-/// `maximumCrew`.
-pub fn updateCrew(self: *World) void {
+/// Teams' crew (Team +0x10c) grows up to their capacity (+0x110):
+/// STARTING_CREW_CAPACITY plus `maxCrewGain` of every starbase they own
+/// (Starbase::SetTeam 0x4bda70 / ClearTeam 0x4bda30 add and take it away
+/// through Team::AddCrewCapacity) and of every planet they hold
+/// (Planet::SetTeam 0x4b4da0). Every finished starbase adds the race's
+/// `crewAccumulationRate` per second for as long as it stands
+/// (Starbase::Simulate 0x4bdb10 → Team::AddCrew 0x4974b0, which stops at
+/// the capacity); colonies add theirs in updateColonies.
+pub fn crewCapacity(self: *const World) [economy.max_teams]f32 {
     var capacity: [economy.max_teams]f32 = @splat(self.base_crew_capacity);
     for (self.entities.items) |*e| {
-        if (!e.alive or !e.complete() or e.team <= 0 or e.team >= economy.max_teams) continue;
-        capacity[@intCast(e.team)] += (e.object_type orelse continue).max_crew;
+        if (!e.alive) continue;
+        const t = e.object_type orelse continue;
+        if (t.class_kind == .starbase and e.team > 0 and e.team < economy.max_teams) {
+            capacity[@intCast(e.team)] += t.crew_gain;
+        } else if (t.kind == .planet and e.colonized_by > 0 and e.colonized_by < economy.max_teams) {
+            capacity[@intCast(e.colonized_by)] += t.crew_gain;
+        }
     }
+    return capacity;
+}
+
+pub fn updateCrew(self: *World) void {
+    const capacity = crewCapacity(self);
     for (self.entities.items) |*e| {
-        if (!e.alive or !e.complete() or e.crew_gain_left <= 0) continue;
+        if (!e.alive or !e.complete() or e.team <= 0 or e.team >= economy.max_teams) continue;
+        const t = e.object_type orelse continue;
+        if (t.class_kind != .starbase) continue;
         const team = self.teamResources(e.team) orelse continue;
         const room = capacity[@intCast(e.team)] - team.crew;
         if (room <= 0) continue;
-        const amount = @min(self.crew_rate[@intCast(e.team)] * dt, e.crew_gain_left, room);
+        const amount = @min(self.crew_rate[@intCast(e.team)] * dt, room);
         team.crew += amount;
-        e.crew_gain_left -= amount;
         self.log.add(.crew_enlisted, e.team, amount);
     }
 }

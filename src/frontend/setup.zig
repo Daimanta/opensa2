@@ -268,6 +268,10 @@ const item_h = 14;
 /// The Random button and the colour buttons (TeamColor 1..8) beside it.
 const random_rect: ui.Rect = .{ .x = 49, .y = 276, .w = 172, .h = 22 };
 const colour_x0 = 273;
+/// Ours: the computer handicap note, under Random.
+const handicap_x = 51;
+const handicap_y = 310;
+const handicap_step = 16;
 const colour_y = 276;
 /// The map: name, players, game type, preview.
 const map_name_at: [2]f32 = .{ 496, 54 };
@@ -424,6 +428,8 @@ pub const GameSetup = struct {
     player_name: []const u8 = "Player",
     /// teamcolor.odf, for the colour buttons and Comm squares.
     team_colours: []const armada.teamcolors.Colour = &.{},
+    /// RTS_CFG.h's computer player handicaps, shown under the players.
+    handicap: armada.sim.skirmish.AiHandicap = .{},
     /// RTS_CFG.h's MP_OFFICER_LIMIT: the Officer Limit button's entries
     /// (label key and limit), in the file's order.
     officer_list: []const OfficerLimit = &.{},
@@ -453,6 +459,12 @@ pub const GameSetup = struct {
             self.strings = try armada.script.strings.parse(a, src);
         } else |_| {}
         self.team_colours = loadColours(gpa, io, install_dir, a);
+        if (install_dir.readFileAlloc(io, "RTS_CFG.h", a, .limited(4 * 1024 * 1024))) |src| {
+            var config: armada.cfg.Config = .{};
+            if (armada.cfg.parse(a, &config, "RTS_CFG.h", src, null)) |_| {
+                self.handicap = armada.sim.skirmish.AiHandicap.fromConfig(&config);
+            } else |_| {}
+        } else |_| {}
         self.officer_list = loadOfficerList(io, install_dir, a);
         var bitmaps = armada.files.openDir(io, install_dir, "bitmaps") catch return;
         defer bitmaps.close(io);
@@ -1048,6 +1060,8 @@ pub const GameSetup = struct {
             fill(u, white_tex, colourRect(@intCast(k)), if (taken) .{ 0.08, 0.08, 0.08, 1 } else self.colourRgb(c));
         }
 
+        self.drawHandicaps(u);
+
         // The map.
         if (self.maps.len > 0) {
             const name = self.mapName();
@@ -1093,6 +1107,36 @@ pub const GameSetup = struct {
             .advanced => self.drawAdvanced(u),
         }
         if (self.open) |o| self.drawList(u, o.col, o.row);
+    }
+
+    /// Ours: what each difficulty of computer player in the game pays and
+    /// how long it builds, as the original gives them without saying so
+    /// (RTS_CFG.h's *_AI_COST_HANDICAP and *_AI_SPEED_HANDICAP, times the
+    /// AI Resource Cost and AI Build Time sliders).
+    fn drawHandicaps(self: *GameSetup, u: *const ui.Ui) void {
+        var used: [3]bool = @splat(false);
+        for (self.config.slots[0..self.rowCount()]) |s| switch (s.kind) {
+            .easy, .opensa2_easy => used[0] = true,
+            .medium, .opensa2_medium => used[1] = true,
+            .hard, .opensa2_hard => used[2] = true,
+            .player, .empty => {},
+        };
+        if (!used[0] and !used[1] and !used[2]) return;
+        const names = [3][]const u8{ "Easy", "Medium", "Hard" };
+        const cost_slider = @as(f32, @floatFromInt(self.config.ai_cost)) * 0.1;
+        const build_slider = @as(f32, @floatFromInt(self.config.ai_build)) * 0.1;
+        var y: f32 = handicap_y;
+        self.hud.text(u, text_size, handicap_x, y, light, "Built-in computer handicaps (as in the original):");
+        y += handicap_step;
+        var buf: [128]u8 = undefined;
+        for (0..3) |i| {
+            if (!used[i]) continue;
+            const cost = @round(self.handicap.cost[i] * cost_slider * 100);
+            const time = @round(self.handicap.speed[i] * build_slider * 100);
+            const line = std.fmt.bufPrint(&buf, "{s}: pays {d}% of the cost, builds in {d}% of the time", .{ names[i], cost, time }) catch continue;
+            self.hud.text(u, text_size, handicap_x, y, button_text, line);
+            y += handicap_step;
+        }
     }
 
     fn drawCombo(self: *GameSetup, u: *const ui.Ui, col: Column, row: u8, text: []const u8, color: [4]f32) void {

@@ -98,9 +98,11 @@ pub fn main(init: std.process.Init) !void {
     // RTS_CFG.h's population levels (cfgPOP_*), as the game's setup
     // reads them: without them colonies get no colonists.
     var pop_levels: [5]f32 = @splat(0);
+    var handicap: sim.skirmish.AiHandicap = .{};
     if (install.dir.readFileAlloc(io, "RTS_CFG.h", arena, .limited(4 * 1024 * 1024))) |src| {
         var config: armada.cfg.Config = .{};
         armada.cfg.parse(arena, &config, "RTS_CFG.h", src, null) catch {};
+        handicap = sim.skirmish.AiHandicap.fromConfig(&config);
         const pop_keys = [_][]const u8{ "cfgPOP_SPARSE", "cfgPOP_LIGHT", "cfgPOP_MEDIUM", "cfgPOP_HEAVY" };
         for (pop_keys, 1..) |k, level| if (config.getFloat(k)) |v| {
             pop_levels[level] = @floatCast(v);
@@ -113,10 +115,13 @@ pub fn main(init: std.process.Init) !void {
         defer world.deinit();
         world.pop_levels = pop_levels;
         if (players) |ps| {
-            try sim.skirmish.start(&world, &table, &db, &map, .{ .players = ps });
+            try sim.skirmish.start(&world, &table, &db, &map, .{ .players = ps, .handicap = handicap });
             world.aips = &aip_lib;
             // Player 1 as a medium computer player too.
-            if (ai_all) world.ai[1] = .{ .difficulty = ps[0].difficulty, .race = sim.ai.raceIndex(ps[0].race), .style = ps[0].style };
+            if (ai_all) {
+                world.ai[1] = .{ .difficulty = ps[0].difficulty, .race = sim.ai.raceIndex(ps[0].race), .style = ps[0].style };
+                handicap.apply(&world, 1, ps[0].difficulty, 1, 1);
+            }
             // SIMRUN_STYLE=opensa2: every computer player is ours.
             if (init.environ_map.get("SIMRUN_STYLE") != null) for (&world.ai) |*x| if (x.*) |*st| {
                 st.style = .opensa2;

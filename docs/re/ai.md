@@ -11,7 +11,10 @@ AI+0xc0[team] its strategy (1 endgame, 2 defensive, 3 exploration,
   build list.
 - **Strength.** Each team's statistics object (AI+0x60[team], vtable
   +0x20) gives a strength; the average is over the teams with a strength
-  above 0. opensa2 uses what the team's ships and stations cost.
+  above 0. The objects are the `strength_team_N` hot floats (AI+0x64 is
+  team 1's, 0x735a60), which AI::Compute_Basic_AI_Statistics (0x44b920)
+  sets every 200 AI updates to the summed maxHealth of the team's
+  crafts. (opensa2 used build costs until this was found.)
 - **After 2400 s** (not on easy): endgame, `a2_very_aggressive.aip`.
 - **Easy:** `a2_aggressive.aip` throughout.
 - **Medium and hard** (and neural): above 0.9 of the average,

@@ -553,6 +553,8 @@ pub const State = struct {
     /// run time; 1 (no effect) when the file lacks them.
     difficulty_cfg: DifficultyConfig = .{},
     pop_levels: PopLevels = @splat(0),
+    /// RTS_CFG.h's computer player cost and build time handicaps.
+    ai_handicap: sim.skirmish.AiHandicap = .{},
     /// RTS_CFG.h's damage coefficients (shield protection, facing).
     combat_cfg: sim.CombatCfg = .{},
     /// NORMAL_WEAPON_TEAM_COLOR (RTS_CFG.h): weapon flares in the owner's
