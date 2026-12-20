@@ -818,7 +818,23 @@ pub fn buttonSprite(buf: []u8, odf_name: []const u8) []const u8 {
 
 /// A shipyard's queue (infoBuildQueue_N) with the current item's progress
 /// (infoProgressBar). Clicking an entry cancels it.
-pub fn drawBuildQueue(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim.Entity, panel: render.ui.Rect) void {
+pub fn drawBuildQueue(hd: *render.hud.Hud, u_in: *const render.ui.Ui, e: *const sim.Entity, panel: render.ui.Rect) void {
+    // The icons touch: in a widened panel the strip (and the progress bar
+    // under it) moves as one piece with its middle instead of each icon
+    // spreading out on its own.
+    var lo: f32 = std.math.inf(f32);
+    var hi: f32 = -std.math.inf(f32);
+    var mid_y: f32 = 0;
+    for (0..e.queue.len) |i| {
+        var kb: [32]u8 = undefined;
+        const r = hd.rect(std.fmt.bufPrint(&kb, "infoBuildQueue_{d}", .{i}) catch continue) orelse continue;
+        const d = offset(panel, r);
+        lo = @min(lo, d.x);
+        hi = @max(hi, d.x + d.w);
+        mid_y = d.y + d.h / 2;
+    }
+    const pin = if (hi > lo) u_in.pinned((lo + hi) / 2, mid_y) else u_in.*;
+    const u = &pin;
     for (e.queue, 0..) |q, i| {
         const qt = q orelse break;
         var kb: [32]u8 = undefined;
@@ -834,6 +850,7 @@ pub fn drawBuildQueue(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim
     // The bar is there (empty) when nothing is being built, as in the game.
     if (hd.rect("infoProgressBar")) |r| {
         const frac = if (e.queue[0]) |q| e.build_progress / @max(q.build_time, 0.1) else 0;
+        // Under the strip, moved with it.
         constructionBar(hd, u, offset(panel, r), frac);
     }
 }
