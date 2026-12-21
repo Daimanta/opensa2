@@ -61,6 +61,30 @@ pub fn hasKind(ctx: SourceCtx, o: *const Entity) bool {
     return ctx.miner.capacity[i] > 0 and r.amounts[i] > 0 and (r.infinite or o.left[i] > 0);
 }
 
+/// ResourceTransferInterface::GetNearestTransferStation (0x4d71e0): of
+/// the team's finished stations that take the cargo, the one with the
+/// lowest (centre distance - both radii) / the freighter's top speed
+/// + 5 per craft already in its unloading line.
+pub fn bestDock(self: *World, e: *const Entity, ctx: DockCtx) ?u32 {
+    const speed = @max(e.movement.max_speed, 1);
+    var best: ?u32 = null;
+    var best_score: f32 = 1e30;
+    for (self.entities.items) |*o| {
+        if (!o.alive or !isDock(ctx, o)) continue;
+        var queued: f32 = 0;
+        for (self.entities.items) |*q| {
+            if (q.alive and q.id != e.id and q.dock_stage > 0 and World.inLine(q, o.id, false)) queued += 1;
+        }
+        const gap = distance(e.position, o.position) - World.radiusOf(e) - World.radiusOf(o);
+        const score = gap / speed + 5 * queued;
+        if (score < best_score) {
+            best_score = score;
+            best = o.id;
+        }
+    }
+    return best;
+}
+
 pub fn isDock(ctx: DockCtx, o: *const Entity) bool {
     return o.team == ctx.team and o.alive and o.complete() and (o.object_type orelse return false).dock_rates[@backingInt(ctx.kind)] > 0;
 }
@@ -273,7 +297,7 @@ pub fn updateMining(self: *World, e: *Entity) void {
                 e.dock_stage = 0;
             };
             if (e.dock == null) {
-                e.dock = self.nearest(e.position, ctx, isDock);
+                e.dock = bestDock(self, e, ctx);
                 e.dock_stage = 0;
             }
             // No suitable dock: wait where we are.

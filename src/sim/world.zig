@@ -4545,6 +4545,27 @@ test "map ships keep their saved crew, none making them derelict" {
     try testing.expectEqual(@as(?f32, null), mapShipCrew(w_o));
 }
 
+test "a full freighter weighs distance against the queue at each station" {
+    const freighter: ObjectType = .{ .odf = "fr", .kind = .ship, .max_health = 100, .radius = 20, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 }, .miner = .{ .capacity = .{ 100, 0, 0, 0 } } };
+    const station: ObjectType = .{ .odf = "st", .kind = .mining, .max_health = 1000, .radius = 80, .dock_rates = .{ 20, 0, 0, 0 } };
+    var w = World.init(testing.allocator, 3);
+    defer w.deinit();
+    const near = try w.spawn(makeEntity(&station, 1, .{ 300, 0, 0 }, 0, "near"));
+    const far = try w.spawn(makeEntity(&station, 1, .{ -1100, 0, 0 }, 0, "far"));
+    const f = try w.spawn(makeEntity(&freighter, 1, .{ 0, 0, 0 }, 0, "f"));
+    const ctx: World.DockCtx = .{ .team = 1, .kind = .dilithium };
+    // Nobody waiting: the nearer one (2 s against 10 s away).
+    try testing.expectEqual(@as(?u32, near), mining_mod.bestDock(&w, w.get(f).?, ctx));
+    // Two freighters in its line add 5 s each: 12 s, so the far one.
+    for (0..2) |i| {
+        const q = try w.spawn(makeEntity(&freighter, 1, .{ 300, 0, 200 + 50 * @as(f32, @floatFromInt(i)) }, 0, "q"));
+        w.get(q).?.dock = near;
+        w.get(q).?.dock_stage = 1;
+        w.get(q).?.mine_state = .to_dock;
+    }
+    try testing.expectEqual(@as(?u32, far), mining_mod.bestDock(&w, w.get(f).?, ctx));
+}
+
 test "one freighter mines a moon at a time; the other waits its turn" {
     const freighter: ObjectType = .{ .odf = "fr", .kind = .ship, .max_health = 100, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 }, .miner = .{ .capacity = .{ 100, 0, 0, 0 } } };
     const moon: ObjectType = .{ .odf = "moon", .kind = .other, .resource = .{ .amounts = .{ 10000, 0, 0, 0 }, .mining_rate = 10, .infinite = false } };
