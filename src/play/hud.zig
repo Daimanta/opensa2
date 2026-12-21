@@ -855,6 +855,10 @@ pub fn drawBuildQueue(hd: *render.hud.Hud, u_in: *const render.ui.Ui, e: *const 
     }
 }
 
+/// The default font's size on the HUD (as the resource counters).
+const exchange_text_size: f32 = 22;
+
+
 pub const PaletteItem = struct {
     sprite_buf: [48]u8 = undefined,
     sprite_len: usize = 0,
@@ -866,6 +870,10 @@ pub const PaletteItem = struct {
     cost: ?sim.economy.Resources = null,
     /// The current setting (framed): alert, autonomy, formation.
     selected: bool = false,
+    /// The exchange rate drawn on the button (ControlButton::Render
+    /// 0x4e64e0): latinum for 100 on the trading station's buy and sell
+    /// buttons, the other resource for 100 on the recycler's.
+    number: ?i32 = null,
     /// Its Input.map action: the command's name (allcommands.odf
     /// commandHotkeys), "bc_<odf>" to build, "wc_<weapon>" for a special.
     hotkey_buf: [48]u8 = undefined,
@@ -1060,8 +1068,16 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
             if (any_assault) add(items, &n, paletteItem("b_capture", "Capture", .{ .order = .capture }));
             if (any_cargo or trade_station) add(items, &n, paletteItem("b_trade", "Trade", .{ .order = .trade_menu }));
             if (recycler) {
-                add(items, &n, paletteItem("b_recyclemet", "Recycle metal", .{ .order = .recycle_metal }));
-                add(items, &n, paletteItem("b_recycledil", "Recycle dilithium", .{ .order = .recycle_dilithium }));
+                // 100 / the recycler's recycleExchangeRate: what 100 of
+                // the other resource costs.
+                const rate = st.?.recycle_exchange_rate;
+                const num: ?i32 = if (rate > 0) sim.World.recycleButtonNumber(rate) else null;
+                var rm = paletteItem("b_recyclemet", "Recycle metal", .{ .order = .recycle_metal });
+                rm.number = num;
+                add(items, &n, rm);
+                var rd = paletteItem("b_recycledil", "Recycle dilithium", .{ .order = .recycle_dilithium });
+                rd.number = num;
+                add(items, &n, rd);
             }
             if (builder) add(items, &n, paletteItem("b_build", "Build", .{ .order = .build_menu }));
             if (any_ship) add(items, &n, paletteItem("b_form", "Formations", .{ .order = .formations_menu }));
@@ -1141,12 +1157,18 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
             const no_buy = !m.world.race_crew[@intCast(std.math.clamp(single.?.team, 0, sim.economy.max_teams - 1))].can_trade;
             var bd = paletteItem("b_buydil", "Buy dilithium", .{ .order = .buy_dilithium });
             bd.dim = no_buy;
+            bd.number = sim.World.exchangeButtonNumber(true);
             add(items, &n, bd);
             var bm = paletteItem("b_buymet", "Buy metal", .{ .order = .buy_metal });
             bm.dim = no_buy;
+            bm.number = sim.World.exchangeButtonNumber(true);
             add(items, &n, bm);
-            add(items, &n, paletteItem("b_selldil", "Sell dilithium", .{ .order = .sell_dilithium }));
-            add(items, &n, paletteItem("b_sellmet", "Sell metal", .{ .order = .sell_metal }));
+            var sd = paletteItem("b_selldil", "Sell dilithium", .{ .order = .sell_dilithium });
+            sd.number = sim.World.exchangeButtonNumber(false);
+            add(items, &n, sd);
+            var sm = paletteItem("b_sellmet", "Sell metal", .{ .order = .sell_metal });
+            sm.number = sim.World.exchangeButtonNumber(false);
+            add(items, &n, sm);
         } else {
             add(items, &n, paletteItem("b_back", "Back", .{ .order = .back }));
             add(items, &n, paletteItem("b_strade", "Start trade", .{ .order = .start_trade }));
@@ -1298,6 +1320,14 @@ pub fn drawPalette(m: *MapState, hd: *render.hud.Hud, u: *render.ui.Ui) void {
             hd.text(u, 13, dst.x + 4, dst.y + 4, tint, it.label);
         }
         if (it.cooldown > 0) u.fillWindow(&hd.white, wr.x, wr.y, wr.w, wr.h * it.cooldown, .{ 0, 0, 0, 0.6 });
+        // The exchange rate, in white in the default font, centred along
+        // the bottom 4 pixels above the button's foot (DrawLabel justify
+        // 6: horizontal 2 centred, vertical 1 bottom).
+        if (it.number) |v| {
+            var nb: [16]u8 = undefined;
+            const str = std.fmt.bufPrint(&nb, "{d}", .{v}) catch "";
+            hd.text(u, exchange_text_size, dst.x + (dst.w - hd.textWidth(exchange_text_size, str)) / 2, dst.y + dst.h - 4 - exchange_text_size, .{ 1, 1, 1, 1 }, str);
+        }
         addButton(wr);
     }
     // The tooltip (name, then cost) after the game's tooltip delay.

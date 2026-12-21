@@ -144,6 +144,28 @@ pub fn sellResource(self: *World, station_id: u32, what: Exchange) ExchangeResul
     return .done;
 }
 
+/// ControlButton::GetExchangeRate (0x4e6bd0), the number on a trading
+/// station's buy and sell buttons: floor(100 / rate + 0.5) latinum to buy
+/// 100, floor(100 x rate + 0.5) for selling 100. Economy::
+/// GetDilithiumExchangeRate and GetMetalExchangeRate are both 0.7 for
+/// every team: 143 and 70.
+pub fn exchangeButtonNumber(buy: bool) i32 {
+    return @intFromFloat(@floor((if (buy) 1 / exchange_rate else exchange_rate) * 100 + 0.5));
+}
+
+/// The number on a recycler's buttons (ControlButton::Render 0x4e64e0,
+/// RECYCLE_METAL and RECYCLE_DILITHIUM): floor(100 / its
+/// recycleExchangeRate + 0.5), what 100 of the other resource costs.
+pub fn recycleButtonNumber(rate: f32) i32 {
+    return @intFromFloat(@floor(100 / rate + 0.5));
+}
+
+test "exchange buttons: 143 latinum to buy 100, 70 for selling 100, 200 to recycle at 0.5" {
+    try std.testing.expectEqual(@as(i32, 143), exchangeButtonNumber(true));
+    try std.testing.expectEqual(@as(i32, 70), exchangeButtonNumber(false));
+    try std.testing.expectEqual(@as(i32, 200), recycleButtonNumber(0.5));
+}
+
 /// Shipyard::RecycleResource (0x4bbed0; RECYCLE_METAL 0x37 gives
 /// dilithium, RECYCLE_DILITHIUM 0x38 metal): 100 of `to` for 100 /
 /// recycleExchangeRate of the other.
