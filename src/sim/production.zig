@@ -340,9 +340,11 @@ pub fn updateBuild(self: *World, e: *Entity) void {
         }
     }
     if (!t.research_pod and t.movement.canMove()) self.startExit(e, &n);
-    if (t.miner != null) {
-        n.mine_state = .to_moon;
-    } else if (t.movement.canMove()) {
+    // Every new ship, freighters too, goes to the rally point
+    // (OutputQueueManager::mOutputCraft 0x53a500: AiCommand 0x21) and
+    // stops there. Only a computer player's idle freighter then mines
+    // (CraftProcess::Stop 0x4341f0, IsAIControlled; ai.zig's idle rule).
+    if (t.movement.canMove()) {
         n.goal = if (e.rally) |r| .{ r[0], n.position[1], r[2] } else if (n.exit_from != 0)
             .{ n.exit_point[0] + n.exit_dir[0] * 150, n.position[1], n.exit_point[2] + n.exit_dir[2] * 150 }
         else

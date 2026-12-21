@@ -2722,8 +2722,14 @@ test "economy: build a freighter, mine a moon, unload at the station" {
 
     for (0..30) |_| w.step();
     try testing.expectEqual(@as(usize, 3), w.entities.items.len);
+    // A player's new freighter waits for orders (only a computer
+    // player's mines by itself: CraftProcess::Stop).
+    for (0..100) |_| w.step();
     const fr = w.entities.items[2];
-    try testing.expectEqual(MineState.to_moon, fr.mine_state);
+    try testing.expectEqual(MineState.off, fr.mine_state);
+    try testing.expect(fr.goal == null);
+    w.orderMine(fr.id, null);
+    try testing.expectEqual(MineState.to_moon, w.entities.items[2].mine_state);
 
     // While mining it circles the moon inside its reach.
     var saw_mining = false;
