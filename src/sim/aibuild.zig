@@ -132,6 +132,42 @@ fn shortOf(b: Budget, c: economy.Resources) ?u8 {
     return r;
 }
 
+/// OpenSA2 computer players: when the walk waits on latinum (stop 4), a
+/// team with a trading station sells its more plentiful of dilithium and
+/// metal there (SELL_RESOURCE: 100 for 70 latinum) until the element can
+/// be paid for, keeping `latinum_sale_reserve` of each. The original's
+/// computer players never sell, and wait on Ferengi visits and cargo ships.
+fn sellForLatinum(w: *World, table: *types.Table, b: *const Building, team: i32, list: []const aip.BuildItem) void {
+    if (b.stop != 4 or b.stop_at >= list.len) return;
+    const t = table.get(stem(list[b.stop_at].odf)) catch return;
+    const want = w.teamCost(team, t).latinum;
+    const station = for (w.entities.items) |*e| {
+        if (e.team == team and World.isTradingStation(e)) break e.id;
+    } else return;
+    const r = &w.teams[@intCast(team)];
+    while (r.latinum < want) {
+        const what: World.Exchange = if (r.dilithium >= r.metal) .dilithium else .metal;
+        const have = if (what == .dilithium) r.dilithium else r.metal;
+        if (have < latinum_sale_reserve + World.exchange_amount) return;
+        if (w.sellResource(station, what) != .done) return;
+    }
+}
+
+/// What selling for latinum leaves of dilithium or metal.
+const latinum_sale_reserve: f32 = 1500;
+
+/// Whether the team has, or has coming, a way to earn latinum: a trading
+/// station (Ferengi visits, cargo ships) or a mine with latinum left.
+fn earnsLatinum(w: *const World, team: i32) bool {
+    if (minedResources(w, team)[@backingInt(types.Cargo.latinum)]) return true;
+    for (w.entities.items) |*e| {
+        if (!e.alive or e.team != team) continue;
+        if (e.object_type) |t| if (t.kind == .trading_station) return true;
+        if (e.job) |j| if (j.object_type.kind == .trading_station) return true;
+    }
+    return false;
+}
+
 const max_types = 96;
 const metal = @backingInt(types.Cargo.metal);
 const dilithium = @backingInt(types.Cargo.dilithium);
@@ -276,6 +312,7 @@ pub fn update(w: *World, table: *types.Table, b: *Building, team: i32, list: []c
     }
     if (style == .opensa2) {
         planetCollector(w, b, team);
+        sellForLatinum(w, table, b, team, list);
         mineWhatIsShort(w, table, b, team, list, idle[0..n_idle], ctx);
         if (ctx.tactics.colonize) colonizeMore(w, table, team, idle[0..n_idle], ctx);
         if (ctx.tactics.crew_base) crewStarbase(w, table, b, team, list, idle[0..n_idle], ctx);
@@ -316,6 +353,12 @@ fn ask(w: *World, table: *types.Table, b: *Building, team: i32, item: aip.BuildI
         }
         if (shortOf(left, cost)) |r| {
             b.stop = r;
+            // OpenSA2 computer players go on past what needs latinum the
+            // team has no way to earn: latinum comes only from a trading
+            // station or a latinum mine, and the trading station may be
+            // further down the list (cardassian_instant_action_build_list
+            // asks for the 450-latinum Drones pod six elements before it).
+            if (ctx.style == .opensa2 and left.latinum < cost.latinum and !earnsLatinum(w, team)) return true;
             return false;
         }
         if (check_tech and !w.techAllows(team, name)) {
@@ -1115,6 +1158,54 @@ test "aibuild: OpenSA2 players go on past an element the tech tree does not allo
     }
 }
 
+
+test "aibuild: OpenSA2 players go on past what needs latinum they cannot earn" {
+    var db = odf.Database.init(testing.allocator);
+    defer db.deinit();
+    var table = types.Table.init(testing.allocator, &db);
+    defer table.deinit();
+    const items = [_][]const u8{ "pod", "scout" };
+    const pod: types.ObjectType = .{ .odf = "pod", .kind = .ship, .max_health = 50, .build_time = 1, .costs = .{ .latinum = 450 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const scout: types.ObjectType = .{ .odf = "scout", .kind = .ship, .max_health = 50, .build_time = 1, .costs = .{ .dilithium = 100 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const yard: types.ObjectType = .{ .odf = "yard", .kind = .shipyard, .max_health = 500, .build_items = &items };
+    const trader: types.ObjectType = .{ .odf = "trader", .kind = .trading_station, .max_health = 500 };
+    for ([_]*const types.ObjectType{ &pod, &scout, &yard, &trader }) |t| try table.map.put(table.arena.allocator(), t.odf, @constCast(t));
+    var w = World.init(testing.allocator, 9);
+    defer w.deinit();
+    w.table = &table;
+    w.setStartingResources(.{ .dilithium = 1000, .latinum = 75 });
+    _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y1"));
+    _ = try w.spawn(world_mod.makeEntity(&yard, 1, .{ 800, 0, 0 }, 0, "y2"));
+    const list = [_]aip.BuildItem{ .{ .odf = "pod", .count = 1 }, .{ .odf = "scout", .count = 1 } };
+    // The original waits on the latinum for good.
+    var b0: Building = .{};
+    update(&w, &table, &b0, 1, &list, "a", null, null, .original, .{});
+    try testing.expectEqual(@as(usize, 0), countOf(&w, 1, "scout"));
+    // OpenSA2 with no way to earn latinum goes on to the scout.
+    var b1: Building = .{};
+    update(&w, &table, &b1, 1, &list, "b", null, null, .opensa2, .{});
+    try testing.expectEqual(@as(usize, 1), countOf(&w, 1, "scout"));
+    // With a trading station it waits for the latinum instead.
+    _ = try w.spawn(world_mod.makeEntity(&trader, 1, .{ 1600, 0, 0 }, 0, "t1"));
+    var b2: Building = .{};
+    const two = [_]aip.BuildItem{ .{ .odf = "pod", .count = 1 }, .{ .odf = "scout", .count = 2 } };
+    update(&w, &table, &b2, 1, &two, "c", null, null, .opensa2, .{});
+    try testing.expectEqual(@as(usize, 1), countOf(&w, 1, "scout"));
+    try testing.expectEqual(@as(u8, 4), b2.stop);
+    // 1000 dilithium is under the reserve: nothing sold yet.
+    try testing.expectApproxEqAbs(@as(f32, 75), w.teams[1].latinum, 0.01);
+    // With dilithium to spare it sells 600 for 420 latinum, enough for
+    // the pod, and keeps the rest.
+    w.teams[1].dilithium = 3000;
+    var b3: Building = .{};
+    update(&w, &table, &b3, 1, &two, "d", null, null, .opensa2, .{});
+    try testing.expectApproxEqAbs(@as(f32, 2400), w.teams[1].dilithium, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 495), w.teams[1].latinum, 0.01);
+    // The next walk pays for the pod.
+    var b4: Building = .{};
+    update(&w, &table, &b4, 1, &two, "e", null, null, .opensa2, .{});
+    try testing.expectEqual(@as(usize, 1), countOf(&w, 1, "pod"));
+}
 test "aibuild: OpenSA2 players hold back a mining station's price only when they have none" {
     var db = odf.Database.init(testing.allocator);
     defer db.deinit();

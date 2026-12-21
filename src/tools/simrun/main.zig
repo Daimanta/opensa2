@@ -254,7 +254,7 @@ pub fn main(init: std.process.Init) !void {
                         for (world.entities.items) |e| if (e.alive and e.team == @as(i32, @intCast(team))) {
                             if (e.movement.canMove()) ships += 1 else stations += 1;
                         };
-                        if (ships + stations > 0) std.debug.print("  team {d}: {d} ships {d} stations dil {d:.0} metal {d:.0} bio {d:.0} crew {d:.0} officers {d:.0}", .{ team, ships, stations, world.teams[team].dilithium, world.teams[team].metal, world.teams[team].biomatter, world.teams[team].crew, world.teams[team].officers });
+                        if (ships + stations > 0) std.debug.print("  team {d}: {d} ships {d} stations dil {d:.0} metal {d:.0} lat {d:.0} bio {d:.0} crew {d:.0} officers {d:.0}", .{ team, ships, stations, world.teams[team].dilithium, world.teams[team].metal, world.teams[team].latinum, world.teams[team].biomatter, world.teams[team].crew, world.teams[team].officers });
                         if (ships + stations > 0) if (world.ai[team]) |st| std.debug.print(" [ai {t} stop {d} at {d} tech {d}]", .{ st.strategy, st.building.stop, st.building.stop_at, st.building.tech_level });
                         // Colonisation: colony ships (and what they do),
                         // planets colonised and their colonists.
@@ -278,6 +278,29 @@ pub fn main(init: std.process.Init) !void {
                         }
                     }
                     std.debug.print("  destroyed {d}\n", .{world.destroyed.items.len});
+                    // SIMRUN_METAL: metal gathered (total and this
+                    // minute), spent, and what mines it, per team.
+                    if (init.environ_map.get("SIMRUN_METAL") != null) for (1..5) |team| {
+                        const ti: i32 = @intCast(team);
+                        if (!world.active[team]) continue;
+                        const got = world.log.get(.metal_gathered, ti);
+                        const S = struct {
+                            var last: [8]f32 = @splat(0);
+                        };
+                        var orbitals: usize = 0;
+                        var extracting: usize = 0;
+                        var metal_miners: usize = 0;
+                        for (world.entities.items) |e| if (e.alive and e.team == ti) {
+                            const et = e.object_type orelse continue;
+                            if (et.orbital_multiplier > 0 and e.complete()) {
+                                orbitals += 1;
+                                if (e.extracting != 0) extracting += 1;
+                            }
+                            if (e.cargo_kind == .metal and e.mine_state != .off) metal_miners += 1;
+                        };
+                        std.debug.print("    metal team {d}: gathered {d:.0} (+{d:.0}/min) spent {d:.0} stock {d:.0} orbitals {d} ({d} extracting) metal freighters {d}\n", .{ team, got, got - S.last[team], world.log.get(.metal_spent, ti), world.teams[team].metal, orbitals, extracting, metal_miners });
+                        S.last[team] = got;
+                    };
                     // SIMRUN_VERBOSE=<team> (1 when not a number).
                     if (init.environ_map.get("SIMRUN_VERBOSE")) |v| {
                         const vt: usize = std.math.clamp(std.fmt.parseInt(usize, v, 10) catch 1, 1, world.teams.len - 1);
