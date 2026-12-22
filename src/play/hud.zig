@@ -858,7 +858,6 @@ pub fn drawBuildQueue(hd: *render.hud.Hud, u_in: *const render.ui.Ui, e: *const 
 /// The default font's size on the HUD (as the resource counters).
 const exchange_text_size: f32 = 22;
 
-
 pub const PaletteItem = struct {
     sprite_buf: [48]u8 = undefined,
     sprite_len: usize = 0,
@@ -1455,8 +1454,11 @@ pub fn drawGameEndText(w: f32, h: f32) void {
 }
 
 /// A bar: `frac` of `area` filled with `color` over a dark background.
-pub fn bar(hd: *render.hud.Hud, u: *const render.ui.Ui, area: render.ui.Rect, frac: f32, color: [4]f32) void {
+pub fn bar(hd: *render.hud.Hud, u_in: *const render.ui.Ui, area: render.ui.Rect, frac: f32, color: [4]f32) void {
     const f = std.math.clamp(frac, 0, 1);
+    // Both parts move with the whole bar in a spread panel.
+    const pin = u_in.pinned(area.x + area.w / 2, area.y + area.h / 2);
+    const u = &pin;
     u.draw(&hd.white, area, .{ .x = 0, .y = 0, .w = 1, .h = 1 }, .{ 0.05, 0.08, 0.05, 0.9 });
     u.draw(&hd.white, .{ .x = area.x, .y = area.y, .w = area.w * f, .h = area.h }, .{ .x = 0, .y = 0, .w = 1, .h = 1 }, color);
 }

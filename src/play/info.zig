@@ -76,7 +76,7 @@ pub fn drawInfoBar(m: *const MapState, hd: *render.hud.Hud, u: *const render.ui.
     if (hd.rect("shipName")) |r| {
         const c = hd.colour("shipNameColor", .{ 1, 0, 1 });
         const shown = if (t.unit_name.len > 0) uiString(t.unit_name, t.unit_name) else e.odf;
-        hd.text(u, 22, base.x + r.x + r.w - hd.textWidth(22, shown), base.y + r.y - 1, .{ c[0], c[1], c[2], 1 }, shown);
+        hd.textRight(u, 22, base.x + r.x + r.w, base.y + r.y - 1, .{ c[0], c[1], c[2], 1 }, shown);
     }
 }
 
@@ -463,7 +463,7 @@ pub fn drawInfoCargo(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim.
 /// A bar's tooltip after the game's tooltip delay while the mouse is on
 /// it (`area` in virtual-screen coordinates).
 pub fn barTooltip(hd: *render.hud.Hud, u: *const render.ui.Ui, area: render.ui.Rect, id: u32, text: []const u8) void {
-    const p0 = u.toWindow(area.x, area.y);
+    const p0 = u.pinned(area.x + area.w / 2, area.y + area.h / 2).toWindow(area.x, area.y);
     const b: HudButton = .{ .x = p0[0], .y = p0[1], .w = area.w * u.scale, .h = area.h * u.scale, .action = .panel };
     const hot = b.contains(state.mouse[0], state.mouse[1]);
     if (hoverTime(id, hot) >= tooltipDelay(hd) and text.len > 0) drawTooltip(hd, u, &.{text});

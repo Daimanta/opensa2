@@ -1158,7 +1158,6 @@ test "aibuild: OpenSA2 players go on past an element the tech tree does not allo
     }
 }
 
-
 test "aibuild: OpenSA2 players go on past what needs latinum they cannot earn" {
     var db = odf.Database.init(testing.allocator);
     defer db.deinit();

@@ -150,6 +150,10 @@ pub const Ui = struct {
     /// The horizontal shift (window pixels) of a virtual point.
     pub fn shiftAt(self: *const Ui, x: f32, y: f32) f32 {
         for (self.anchors[0..self.anchor_count]) |a| if (inside(a.rect, x, y)) return self.shiftOf(a);
+        return self.spreadAt(x, y);
+    }
+
+    fn spreadAt(self: *const Ui, x: f32, y: f32) f32 {
         if (self.spread) |sp| if (inside(sp.rect, x, y)) return (x - sp.centre) * (sp.k - 1) * self.scale;
         return 0;
     }
@@ -159,6 +163,19 @@ pub const Ui = struct {
     pub fn pinned(self: *const Ui, x: f32, y: f32) Ui {
         var tmp = self.*;
         tmp.offset[0] += self.shiftAt(x, y);
+        tmp.anchor_count = 0;
+        tmp.spread = null;
+        return tmp;
+    }
+
+    /// `pinned` for a line of text with its middle at `middle` and aligned
+    /// at `edge` (its left or right end, or its middle). An anchor takes it
+    /// by its middle; a spread panel moves it as its edge moves, so lines
+    /// of different lengths in one column stay lined up.
+    pub fn pinnedText(self: *const Ui, middle: f32, edge: f32, y: f32) Ui {
+        for (self.anchors[0..self.anchor_count]) |a| if (inside(a.rect, middle, y)) return self.pinned(middle, y);
+        var tmp = self.*;
+        tmp.offset[0] += self.spreadAt(edge, y);
         tmp.anchor_count = 0;
         tmp.spread = null;
         return tmp;

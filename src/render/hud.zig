@@ -223,7 +223,10 @@ pub const Hud = struct {
         const tex = self.texture(sp.texture) orelse return false;
         const uv = sp.uv(tex.width, tex.height);
         const src: Rect = .{ .x = uv[0] * tex.width, .y = uv[1] * tex.height, .w = (uv[2] - uv[0]) * tex.width * f, .h = (uv[3] - uv[1]) * tex.height };
-        u.drawBlended(tex, .{ .x = dst.x, .y = dst.y, .w = dst.w * f, .h = dst.h }, src, tint, sp.blend == .additive);
+        // In a spread panel the part moves with the whole bar, not with
+        // its own middle, so it starts where the bar does.
+        const pin = u.pinned(dst.x + dst.w / 2, dst.y + dst.h / 2);
+        pin.drawBlended(tex, .{ .x = dst.x, .y = dst.y, .w = dst.w * f, .h = dst.h }, src, tint, sp.blend == .additive);
         return true;
     }
 
@@ -259,12 +262,21 @@ pub const Hud = struct {
 
     /// Draws `text` with its top-left at (x, y) on the virtual screen, in
     /// the game font scaled to `size` pixels high.
-    pub fn text(self: *Hud, u_in: *const ui.Ui, size: f32, x: f32, y: f32, color: [4]f32, str: []const u8) void {
+    pub fn text(self: *Hud, u: *const ui.Ui, size: f32, x: f32, y: f32, color: [4]f32, str: []const u8) void {
+        self.textFrom(u, size, x, x, y, color, str);
+    }
+
+    /// `text` with its top-right at (`right`, y).
+    pub fn textRight(self: *Hud, u: *const ui.Ui, size: f32, right: f32, y: f32, color: [4]f32, str: []const u8) void {
+        self.textFrom(u, size, right - self.textWidth(size, str), right, y, color, str);
+    }
+
+    /// `text` starting at `x`, aligned at `edge` (Ui.pinnedText).
+    fn textFrom(self: *Hud, u_in: *const ui.Ui, size: f32, x: f32, edge: f32, y: f32, color: [4]f32, str: []const u8) void {
         const f = self.font(size) orelse return;
         const scale = size / f.height;
-        // The whole line moves with its middle (an anchor or a spread
-        // panel), not letter by letter.
-        const pin = u_in.pinned(x + self.textWidth(size, str) / 2, y + size / 2);
+        // The whole line moves in one piece, not letter by letter.
+        const pin = u_in.pinnedText(x + self.textWidth(size, str) / 2, edge, y + size / 2);
         const u = &pin;
         var pen = x;
         // `^` underlines the character after it (PrintSetString 0x62922a:
@@ -296,7 +308,8 @@ pub const Hud = struct {
     /// `text` centred in `area`.
     pub fn textCentered(self: *Hud, u: *const ui.Ui, size: f32, area: Rect, color: [4]f32, str: []const u8) void {
         const w = self.textWidth(size, str);
-        self.text(u, size, area.x + (area.w - w) / 2, area.y + (area.h - size) / 2, color, str);
+        const middle = area.x + area.w / 2;
+        self.textFrom(u, size, middle - w / 2, middle, area.y + (area.h - size) / 2, color, str);
     }
 
     /// Draws panel `pieces` (e.g. "resourcePanel") inside `area_key`.
