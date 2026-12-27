@@ -402,7 +402,7 @@ pub const Game = struct {
         const c = (self.entity(h) orelse return 0).position;
         var n: u32 = 0;
         for (self.world.entities.items) |*e| {
-            if (!counts(e, t, odf) or !isUnit(e)) continue;
+            if (!counts(e, t, odf)) continue;
             const dx = e.position[0] - c[0];
             const dz = e.position[2] - c[2];
             n += @intFromBool(dx * dx + dz * dz <= radius * radius);
@@ -594,17 +594,19 @@ pub const Game = struct {
 
     /// Counted by the unit counts: finished (not a station still being
     /// built), on `team` (< 0: any; a colonised planet is its colonists'),
-    /// of ODF `odf` (null: any).
+    /// of ODF `odf` (null: any). As in the original (CountUnits 0x4538f0)
+    /// a named ODF matches whatever its class is: missions count research
+    /// pods this way ("fedpod5" in a2_fed04).
     fn counts(e: *const Entity, team: i32, odf: ?[]const u8) bool {
         if (!e.alive or e.construction < 1) return false;
         if (team >= 0 and World.ownerTeam(e) != team) return false;
-        if (odf) |o| if (!std.ascii.eqlIgnoreCase(e.odf, o)) return false;
-        return true;
+        if (odf) |o| return std.ascii.eqlIgnoreCase(e.odf, o);
+        return isUnit(e) or (e.object_type != null and e.object_type.?.research_pod);
     }
 
     pub fn countUnits(self: *Game, team: i32, odf: ?[]const u8) u32 {
         var n: u32 = 0;
-        for (self.world.entities.items) |*e| n += @intFromBool(counts(e, team, odf) and isUnit(e));
+        for (self.world.entities.items) |*e| n += @intFromBool(counts(e, team, odf));
         return n;
     }
 
@@ -720,7 +722,7 @@ pub const Game = struct {
             const odf = str(args[3]);
             var n: u32 = 0;
             for (self.world.entities.items) |*e| {
-                if (!counts(e, team, odf) or !isUnit(e)) continue;
+                if (!counts(e, team, odf)) continue;
                 if (perceived and team >= 0 and self.perceivedTeam(e) != team) continue;
                 // GameObject +0x8: the team's own sight, as IsVisibleToTeam.
                 if (viewer >= 0 and !e.seenByOwn(viewer)) continue;
@@ -1448,7 +1450,7 @@ pub const Game = struct {
             const e = self.entity(h) orelse return 0;
             var n: u32 = 0;
             for (w.entities.items) |*o| {
-                if (!counts(o, @bitCast(args[2]), str(args[4])) or !isUnit(o) or !o.seenByOwn(e.team)) continue;
+                if (!counts(o, @bitCast(args[2]), str(args[4])) or !o.seenByOwn(e.team)) continue;
                 const dx = o.position[0] - e.position[0];
                 const dz = o.position[2] - e.position[2];
                 n += @intFromBool(dx * dx + dz * dz <= f1 * f1);
@@ -1577,7 +1579,7 @@ pub const Game = struct {
         var best: u32 = 0;
         var best_d = radius * radius;
         for (self.world.entities.items) |*e| {
-            if (e.id == exclude or !counts(e, t, odf) or !isUnit(e)) continue;
+            if (e.id == exclude or !counts(e, t, odf)) continue;
             const dx = e.position[0] - at[0];
             const dz = e.position[2] - at[2];
             const d = dx * dx + dz * dz;
@@ -1812,6 +1814,23 @@ test "handles, teams and counts" {
     try testing.expectEqual(@as(?u32, 3), g.call("GetPerceivedTeam", &args));
     try testing.expectEqual(@as(?u32, 1), g.call("GetRealTeam", &args));
     try testing.expectEqual(@as(?u32, null), g.call("NoSuchMethod", &args));
+}
+
+test "a researched pod is counted, but is no station" {
+    const testing = std.testing;
+    // As loaded from the ODF: class label "pod", no `building` flag.
+    const pod: types.ObjectType = .{ .odf = "fedpod5", .kind = .other, .max_health = 300, .research_pod = true };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    var g = Game.init(testing.allocator, &w, null, &.{});
+    defer g.deinit();
+    try testing.expectEqual(@as(u32, 0), g.countUnits(1, "fedpod5"));
+    const id = try w.spawn(.{ .id = 0, .odf = "fedpod5", .label = "built", .team = 1, .position = .{ 0, 0, 0 }, .heading = 0, .movement = .{}, .object_type = &pod, .health = 300 });
+    try testing.expectEqual(@as(u32, 1), g.countUnits(1, "fedpod5"));
+    try testing.expectEqual(@as(u32, 0), g.countUnits(2, "fedpod5"));
+    try testing.expectEqual(@as(u32, 1), g.countUnits(1, null));
+    try testing.expectEqual(@as(u32, 1), g.countNear(id, 100, 1, "fedpod5"));
+    try testing.expectEqual(@as(u32, 0), g.countStations(1));
 }
 
 test "relations, resources and orders" {
