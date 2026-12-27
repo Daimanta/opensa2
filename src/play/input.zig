@@ -19,6 +19,7 @@ const PaletteMenu = @import("state.zig").PaletteMenu;
 const SelectKind = @import("select.zig").SelectKind;
 const announce = @import("sound.zig").announce;
 const applyOverview = @import("camera.zig").applyOverview;
+const clampToMap = @import("camera.zig").clampToMap;
 const boxSelect = @import("select.zig").boxSelect;
 const buildShown = @import("build.zig").buildShown;
 const cancelBuild = @import("build.zig").cancelBuild;
@@ -506,7 +507,7 @@ pub fn minimapCentre() void {
     // Dragged off the minimap: its nearest edge.
     const fx = std.math.clamp((state.mouse[0] - r.x) / r.w, 0, 1);
     const fy = std.math.clamp((state.mouse[1] - r.y) / r.h, 0, 1);
-    state.camera.target = .{ m.center[0] - m.radius + fx * m.radius * 2, 0, m.center[2] - m.radius + fy * m.radius * 2 };
+    state.camera.target = clampToMap(m, .{ m.center[0] - m.radius + fx * m.radius * 2, 0, m.center[2] - m.radius + fy * m.radius * 2 });
 }
 
 /// Whether the pointer is on one of the player's own units.

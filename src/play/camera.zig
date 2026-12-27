@@ -136,11 +136,22 @@ pub fn panOverview(right_amount: f32, forward_amount: f32) void {
     if (math.dot(fwd, fwd) < 1e-6) return;
     fwd = math.normalize(fwd);
     const right = math.normalize(math.cross(fwd, .{ 0, 1, 0 }));
-    var t = math.add(state.camera.target, math.add(math.scale(right, dx * step), math.scale(fwd, dy * step)));
+    const t = math.add(state.camera.target, math.add(math.scale(right, dx * step), math.scale(fwd, dy * step)));
     // Stay over the map.
-    t[0] = std.math.clamp(t[0], m.center[0] - m.radius, m.center[0] + m.radius);
-    t[2] = std.math.clamp(t[2], m.center[2] - m.radius, m.center[2] + m.radius);
-    state.camera.target = t;
+    state.camera.target = clampToMap(m, t);
+}
+
+/// `p` (render space) moved inside the map's bounds on the ground plane.
+pub fn clampToMap(m: *const MapState, p: math.Vec3) math.Vec3 {
+    var t = p;
+    if (m.world.bounds) |b| {
+        t[0] = std.math.clamp(t[0], b[0][0], @max(b[0][0], b[1][0]));
+        t[2] = std.math.clamp(t[2], -@max(b[0][2], b[1][2]), -b[0][2]);
+    } else {
+        t[0] = std.math.clamp(t[0], m.center[0] - m.radius, m.center[0] + m.radius);
+        t[2] = std.math.clamp(t[2], m.center[2] - m.radius, m.center[2] + m.radius);
+    }
+    return t;
 }
 
 pub const camera_actions = [_][]const u8{ "zoom_factor_minus", "zoom_factor_plus", "camera_rotate_minus", "camera_rotate_plus" };

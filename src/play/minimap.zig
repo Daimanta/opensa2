@@ -23,6 +23,7 @@ const ownMovers = @import("select.zig").ownMovers;
 const showTooltip = @import("tooltips.zig").showTooltip;
 const spriteKey = @import("hud.zig").spriteKey;
 const toRender = @import("frame.zig").toRender;
+const clampToMap = @import("camera.zig").clampToMap;
 const uiString = @import("tooltips.zig").uiString;
 const voice = @import("sound.zig").voice;
 
@@ -506,6 +507,23 @@ pub fn drawMinimap(m: *const MapState, hd: *render.hud.Hud, u: *const render.ui.
         }
     };
 
+    // RadarComponent::RenderOffMap (0x4eac10): black over the strips
+    // beside the map's shorter side.
+    if (m.world.bounds) |b| {
+        const black = [4]f32{ 0, 0, 0, 1 };
+        const px: render.ui.Rect = .{ .x = 0, .y = 0, .w = 1, .h = 1 };
+        const sx = (1 - (b[1][0] - b[0][0]) / span) / 2 * area.w;
+        const sy = (1 - (b[1][2] - b[0][2]) / span) / 2 * area.h;
+        if (sx > 0.5) {
+            u.draw(&hd.white, .{ .x = area.x, .y = area.y, .w = sx, .h = area.h }, px, black);
+            u.draw(&hd.white, .{ .x = area.x + area.w - sx, .y = area.y, .w = sx, .h = area.h }, px, black);
+        }
+        if (sy > 0.5) {
+            u.draw(&hd.white, .{ .x = area.x, .y = area.y, .w = area.w, .h = sy }, px, black);
+            u.draw(&hd.white, .{ .x = area.x, .y = area.y + area.h - sy, .w = area.w, .h = sy }, px, black);
+        }
+    }
+
     // Filter buttons, cycling all / allied / enemy / neutral.
     const filters = [_]struct { area: []const u8, sprite: []const u8, tip: []const u8, tip_text: []const u8, action: @FieldType(HudButton, "action"), value: u2, states: [4][2][]const u8 }{
         .{ .area = "minimapShipFilterArea", .sprite = "mapfilter_ship_button", .tip = "GUI_MM_SHIPS_TOOLTIP", .tip_text = "Ship filter", .action = .ship_filter, .value = state.minimap.ship_filter, .states = .{
@@ -550,7 +568,7 @@ pub fn minimapOrder() void {
     if (movers.items.len == 0) return;
     var spacing: f32 = 0;
     for (movers.items) |i| spacing = @max(spacing, modelRadius(&m.placed.items[i]) * 2.2);
-    const target: math.Vec3 = .{ m.center[0] - m.radius + fx * m.radius * 2, 0, m.center[2] - m.radius + fy * m.radius * 2 };
+    const target = clampToMap(m, .{ m.center[0] - m.radius + fx * m.radius * 2, 0, m.center[2] - m.radius + fy * m.radius * 2 });
     orderMoveTo(m, movers.items, target, spacing, !state.alt);
     voice(m, movers.items[0], .move);
 }

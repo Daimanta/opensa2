@@ -17,6 +17,14 @@ warp-suppression canvas, the map canvas, RenderMapObjects (0x4ea4c0) twice,
 fog (when GameSetup::isFog), shroud (when isShroud), message marks, the
 camera frustum and the off-map markers.
 
+## Area
+
+The constructor (0x4e885c) spans the square minimap over the longer side of
+the terrain's bounds (g_terrain 0x739590, the BZN header's), with the shorter
+side centred and no margin. RenderOffMap (0x4eac10) paints the strips beside
+the shorter side black. ParabolicCamera::Pan (0x4dfa50) clamps the look-at
+point to the same bounds, per axis.
+
 ## Cached map (CacheMap 0x4e9e40)
 
 Clears the map canvas and calls UpdateMapObject (0x4e9b40) for every

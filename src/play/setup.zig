@@ -712,8 +712,19 @@ pub fn loadMapInner(index: usize) !void {
         bmin = .{ 0, 0, 0 };
         bmax = .{ 1000, 0, 1000 };
     }
+    // The map's area is its bounds, as for the grid and the game's minimap
+    // (RadarComponent 0x4e885c: the longer side, the shorter one centred),
+    // not where its objects are: missions keep some off the map. Without
+    // bounds, round the objects.
+    if (armada.bzn.mapBounds(bzn.header)) |b| {
+        bmin = .{ b[0][0], 0, -b[1][2] };
+        bmax = .{ b[1][0], 0, -b[0][2] };
+    } else for ([_]usize{ 0, 2 }) |i| {
+        bmin[i] -= 500;
+        bmax[i] += 500;
+    }
     const center: math.Vec3 = .{ (bmin[0] + bmax[0]) / 2, 0, (bmin[2] + bmax[2]) / 2 };
-    const radius = @max(bmax[0] - bmin[0], bmax[2] - bmin[2]) / 2 + 500;
+    const radius = @max(bmax[0] - bmin[0], bmax[2] - bmin[2]) / 2;
 
     // The game's map grid: squares of 100 units over the map's bounds (BZN
     // header), in the game's dark orange (ST3D_Colour_Dark_Orange, 0.149
