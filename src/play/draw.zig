@@ -329,8 +329,8 @@ pub fn drawPlaced(p: *const Placed, view_proj: math.Mat4, view: math.Mat4, phase
     // Nebulae that hide their contents hide other teams' ships (team 1 is
     // the viewer).
     if (e.nebula & sim.NebulaFx.hidden != 0 and e.team != 1) return;
-    // Cloaked ships of other teams are invisible unless revealed.
-    if (!dying and e.team != 1 and !e.visible()) return;
+    // Cloaked ships of other teams are invisible unless detected.
+    if (!dying and !e.visibleTo(1)) return;
     var light = m.light;
     light.team = p.team;
     light.time = state.anim_time;
@@ -407,7 +407,7 @@ pub fn shownToPlayer(m: *const MapState, index: usize) bool {
     // Cutscenes (View_Record 2): GameObject::CanUserSee shows everything
     // but fully cloaked ships; distance culling limits what is drawn
     // instead (cutsceneFade).
-    if (state.mission) |run| if (run.game.presentation.cineractive) return e.visible();
+    if (state.mission) |run| if (run.game.presentation.cineractive) return e.visibleTo(1);
     if (playerSees(m, e)) return true;
     const t = e.object_type orelse return true;
     if (t.kind == .ship) return false;

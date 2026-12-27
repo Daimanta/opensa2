@@ -7,6 +7,7 @@ const world = @import("world.zig");
 const World = world.World;
 const types = @import("types.zig");
 const economy = @import("economy.zig");
+const ScanArea = @import("environment.zig").ScanArea;
 const Entity = world.Entity;
 const Hit = world.Hit;
 const NebulaFx = world.NebulaFx;
@@ -192,20 +193,23 @@ pub fn useSpecialAt(self: *World, id: u32, index: usize, target_id: ?u32, point:
 
 /// Cloak detection (always on): cloaked ships of other teams within
 /// the sensor range of `e` (its scan range, as for sight: on the ground
-/// plane, with the team's sensor upgrade) are revealed, and stay so for
-/// the detect timer after.
-fn detectCloaked(self: *World, e: *Entity) void {
+/// plane, with the team's sensor upgrade) are detected by its team. As
+/// in the original: DetectCloak::Simulate (0x6695a0) flags the carrier's
+/// scanner while the team has the technology, Cloak_Fog::Scan (0x494830)
+/// marks what flagged scanners cover for their team, and
+/// Scanner::Set_All_Entities_Visibility (0x493860) shows a cloaked ship
+/// only to the teams marked there. Nothing reads the ODF's detectTimer.
+pub fn detectCloaked(self: *World, e: *Entity) void {
     if (!e.alive or !e.complete() or e.crewless()) return;
     var buf: [max_specials]types.Special = undefined;
     for (self.specialsOf(e, &buf)) |sp| {
         if (sp.kind != .detect_cloak or !self.specialAvailable(e, sp)) continue;
         const r = self.scanRange(e);
-        if (r <= 0) return;
+        if (r <= 0 or e.team < 0 or e.team >= economy.max_teams) return;
+        const area = ScanArea.init(self.bounds, e.position, r);
         for (self.entities.items) |*o| {
             if (!o.alive or !o.cloaked or o.team == e.team) continue;
-            const dx = o.position[0] - e.position[0];
-            const dz = o.position[2] - e.position[2];
-            if (dx * dx + dz * dz <= r * r) o.revealed = @max(o.revealed, sp.duration);
+            if (area.covers(o.position)) o.detected |= @as(u16, 1) << @intCast(e.team);
         }
         return;
     }
@@ -384,7 +388,6 @@ pub fn updateEffects(self: *World, e: *Entity) void {
         }
     }
     if (e.toggles != 0) self.updateToggles(e);
-    detectCloaked(self, e);
     if (e.push[0] != 0 or e.push[1] != 0) {
         e.position[0] += e.push[0] * dt;
         e.position[2] += e.push[1] * dt;
@@ -692,7 +695,7 @@ pub fn aiEffectUse(self: *World, e: *Entity, i: usize, sp: types.Special, hurt: 
             var best: ?[3]f32 = null;
             var best_hp: f32 = 0;
             for (self.entities.items) |*o| {
-                if (!o.alive or !self.hostile(e, o) or !o.visible()) continue;
+                if (!o.alive or !self.hostile(e, o) or !o.visibleTo(e.team)) continue;
                 const ot = o.object_type orelse continue;
                 if (!types.isStation(ot.kind) or ot.max_health <= best_hp) continue;
                 best = o.position;

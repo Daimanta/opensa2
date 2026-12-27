@@ -800,7 +800,7 @@ fn enemyBase(w: *World, team: i32, from: [3]f32) ?u32 {
     var best_d: f32 = std.math.inf(f32);
     const me = Entity{ .id = 0, .odf = "", .label = "", .team = team, .position = from, .heading = 0, .movement = .{} };
     for (w.entities.items) |*e| {
-        if (!e.targetable() or !e.visible() or !w.hostile(&me, e)) continue;
+        if (!e.targetable() or !e.visibleTo(team) or !w.hostile(&me, e)) continue;
         const t = e.object_type orelse continue;
         if (!types.isStation(t.kind)) continue;
         const d = World.distance(from, e.position);
@@ -1005,7 +1005,7 @@ fn nearestEnemy(w: *World, team: i32, from: [3]f32) ?u32 {
     var best_d: f32 = std.math.inf(f32);
     const me = Entity{ .id = 0, .odf = "", .label = "", .team = team, .position = from, .heading = 0, .movement = .{} };
     for (w.entities.items) |*e| {
-        if (!e.targetable() or !e.visible() or !w.hostile(&me, e)) continue;
+        if (!e.targetable() or !e.visibleTo(team) or !w.hostile(&me, e)) continue;
         const t = e.object_type orelse continue;
         var d = World.distance(from, e.position);
         if (types.isStation(t.kind)) d *= 0.5;

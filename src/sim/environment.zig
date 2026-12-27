@@ -19,16 +19,110 @@ const distance = World.distance;
 const maxCrew = World.maxCrew;
 const radiusOf = World.radiusOf;
 
+/// What a scanner covers, on the game's scan grid (docs/re/camera.md, "Fog
+/// of war"): 128 cells over the map's longer side (Scanner::
+/// InitializeGrids 0x493e50), the range rounded up to whole cells and
+/// filled as a midpoint circle (0x64d340, ScanCircle 0x493250). So a
+/// scanner reaches up to about two cells past its range. Without map
+/// bounds, the plain circle.
+pub const ScanArea = struct {
+    centre: [3]f32,
+    range: f32,
+    grid: ?Grid,
+    /// The scanner's cell, the radius in cells, and per row away from
+    /// the centre how many cells it spans to either side.
+    x: i32 = 0,
+    y: i32 = 0,
+    radius: i32 = 0,
+    half: [max_radius + 1]i32 = undefined,
+
+    const max_radius = 255;
+
+    pub const Grid = struct {
+        min_x: f32,
+        max_z: f32,
+        cell: f32,
+        width: i32,
+        height: i32,
+
+        pub fn init(bounds: [2][3]f32) ?Grid {
+            const dx = bounds[1][0] - bounds[0][0];
+            const dz = bounds[1][2] - bounds[0][2];
+            const cell = @max(dx, dz) / 128;
+            if (!(cell > 0) or dx <= 0 or dz <= 0) return null;
+            return .{ .min_x = bounds[0][0], .max_z = bounds[1][2], .cell = cell, .width = @intFromFloat(dx / cell), .height = @intFromFloat(dz / cell) };
+        }
+
+        fn at(g: Grid, p: [3]f32) [2]i32 {
+            const lim: f32 = 1e6;
+            return .{
+                @intFromFloat(std.math.clamp((p[0] - g.min_x) / g.cell, -lim, lim)),
+                @intFromFloat(std.math.clamp((g.max_z - p[2]) / g.cell, -lim, lim)),
+            };
+        }
+    };
+
+    pub fn init(bounds: ?[2][3]f32, centre: [3]f32, range: f32) ScanArea {
+        var a: ScanArea = .{ .centre = centre, .range = range, .grid = if (bounds) |b| Grid.init(b) else null };
+        const g = a.grid orelse return a;
+        const c = g.at(centre);
+        a.x = c[0];
+        a.y = c[1];
+        a.radius = @intFromFloat(@min(@ceil(range / g.cell), max_radius));
+        // The original's midpoint circle.
+        var col = a.radius;
+        var row: i32 = 0;
+        var d = 1 - col;
+        var d_row: i32 = 3;
+        var d_diag = 5 - 2 * col;
+        a.half[@intCast(col)] = 0;
+        a.half[0] = col;
+        while (col > row) {
+            if (d < 0) {
+                d += d_row;
+                d_diag += 2;
+            } else {
+                d += d_diag;
+                d_diag += 4;
+                col -= 1;
+            }
+            d_row += 2;
+            row += 1;
+            a.half[@intCast(col)] = row;
+            a.half[@intCast(row)] = col;
+        }
+        return a;
+    }
+
+    /// Whether it covers `p` (nothing off the map is ever covered).
+    pub fn covers(a: *const ScanArea, p: [3]f32) bool {
+        const g = a.grid orelse {
+            const dx = p[0] - a.centre[0];
+            const dz = p[2] - a.centre[2];
+            return dx * dx + dz * dz <= a.range * a.range;
+        };
+        const c = g.at(p);
+        if (c[0] < 0 or c[0] >= g.width or c[1] < 0 or c[1] >= g.height) return false;
+        const dy = @abs(c[1] - a.y);
+        return dy <= a.radius and @abs(c[0] - a.x) <= a.half[dy];
+    }
+};
+
 /// Which nebula effects apply to a ship this tick, and their damage.
 /// Which teams see what: a team sees its own objects and everything
 /// within the sensor range (`rangeScan`, on the ground plane) of its
 /// units; allies share what they see. Cloaked ships stay hidden from
-/// other teams unless revealed.
+/// other teams unless that team detects them.
 pub fn updateVisibility(self: *World) void {
     const n = economy.max_teams;
+    for (self.entities.items) |*e| e.detected = 0;
+    for (self.entities.items) |*e| self.detectCloaked(e);
     if (!self.fog) {
+        // Everything but undetected cloaked ships.
         for (self.entities.items) |*e| {
-            e.seen = if (e.alive) std.math.maxInt(u16) else 0;
+            e.detected = self.sharedWithAllies(e.detected);
+            e.seen = if (!e.alive) 0 else if (!e.cloaked) std.math.maxInt(u16) else e.detected;
+            if (e.alive and e.team >= 0 and e.team < n) e.seen |= @as(u16, 1) << @intCast(e.team);
             e.seen_own = e.seen;
         }
         return;
@@ -43,31 +137,38 @@ pub fn updateVisibility(self: *World) void {
         if (s.object_type == null) continue;
         const r = self.scanRange(s);
         if (r <= 0) continue;
+        const area = ScanArea.init(self.bounds, s.position, r);
         // LineOfSightEffect: teams that see through this craft too.
         const bit = (@as(u16, 1) << @intCast(s.team)) | (if (s.sight_timer > 0) s.sight_teams else 0);
         for (self.entities.items) |*e| {
             if (!e.alive or e.seen & bit != 0) continue;
-            if (e.team != s.team and !e.visible()) continue;
-            const dx = e.position[0] - s.position[0];
-            const dz = e.position[2] - s.position[2];
-            if (dx * dx + dz * dz <= r * r) e.seen |= bit;
+            if (!e.visibleTo(s.team)) continue;
+            if (area.covers(e.position)) e.seen |= bit;
         }
     }
     // Allies share sight.
     for (self.entities.items) |*e| e.seen_own = e.seen;
     for (self.entities.items) |*e| {
-        var shared = e.seen;
-        for (0..n) |a| if (e.seen & (@as(u16, 1) << @intCast(a)) != 0) {
-            for (0..n) |b| if (a != b and self.allied[a][b] and self.allied[b][a]) {
-                shared |= @as(u16, 1) << @intCast(b);
-            };
-        };
-        e.seen = shared;
+        e.seen = self.sharedWithAllies(e.seen);
+        e.detected = self.sharedWithAllies(e.detected);
     }
     if (self.dev.reveal) for (self.entities.items) |*e| if (e.alive) {
         e.seen |= 2;
         e.seen_own |= 2;
     };
+}
+
+/// `teams` (bits) and every team mutually allied with one of them.
+pub fn sharedWithAllies(self: *const World, teams: u16) u16 {
+    var shared = teams;
+    if (teams == 0) return shared;
+    const n = economy.max_teams;
+    for (0..n) |a| if (teams & (@as(u16, 1) << @intCast(a)) != 0) {
+        for (0..n) |b| if (a != b and self.allied[a][b] and self.allied[b][a]) {
+            shared |= @as(u16, 1) << @intCast(b);
+        };
+    };
+    return shared;
 }
 
 /// Unlimited resources neither run out nor grow (Team::AddDilithium
@@ -159,7 +260,6 @@ pub fn updateSystems(self: *World, e: *Entity) void {
     e.special_energy = @min(e.special_energy + t.special_energy_rate * dt, t.max_special_energy);
     for (&e.special_cooldowns) |*c| c.* = @max(c.* - dt, 0);
     e.held = @max(e.held - dt, 0);
-    e.revealed = @max(e.revealed - dt, 0);
     if (e.granted_timer > 0) {
         e.granted_timer -= dt;
         if (e.granted_timer <= 0) e.granted = 0;

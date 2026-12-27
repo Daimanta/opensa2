@@ -674,8 +674,9 @@ pub const Entity = struct {
     boost: f32 = 0,
     boost_factor: f32 = 1,
     cloaked: bool = false,
-    /// Seconds a cloaked ship stays visible to enemies (detect cloak).
-    revealed: f32 = 0,
+    /// Teams (bits) whose cloak detectors, or an ally's, reach this
+    /// cloaked ship this tick (`World.updateVisibility`).
+    detected: u16 = 0,
     /// Teams (bits) shown this ship for `granted_timer` seconds whatever
     /// their sensors (boarders: TimedGiveVision, 5 s).
     granted: u16 = 0,
@@ -964,8 +965,12 @@ pub const Entity = struct {
         return if (self.object_type) |t| t.race else "";
     }
 
-    pub fn visible(self: *const Entity) bool {
-        return !self.cloaked or self.revealed > 0;
+    /// Whether `team` can make it out where it has sight: not cloaked,
+    /// its own, or within reach of that team's cloak detectors.
+    pub fn visibleTo(self: *const Entity, team: i32) bool {
+        if (!self.cloaked or self.team == team) return true;
+        if (team < 0 or team >= economy.max_teams) return false;
+        return self.detected & (@as(u16, 1) << @intCast(team)) != 0;
     }
 
     /// Whether team `team`'s own units see it (allies not counted).
@@ -1715,7 +1720,7 @@ pub const World = struct {
             h.update(std.mem.asBytes(&e.boost));
             h.update(std.mem.asBytes(&e.destruct_timer));
             h.update(&.{@intFromBool(e.cloaked)});
-            h.update(std.mem.asBytes(&e.revealed));
+            h.update(std.mem.asBytes(&e.detected));
             h.update(std.mem.asBytes(&e.crew_gain_left));
             h.update(&.{@backingInt(e.cargo_kind)});
             h.update(&.{ @intFromBool(e.target != null), @intFromBool(e.alive), @intFromBool(e.warping) });
@@ -2002,6 +2007,9 @@ pub const World = struct {
     pub const updateOrbitals = mining_mod.updateOrbitals;
     // environment.zig
     pub const updateVisibility = environment_mod.updateVisibility;
+    pub const ScanArea = environment_mod.ScanArea;
+    pub const sharedWithAllies = environment_mod.sharedWithAllies;
+    pub const detectCloaked = specials_mod.detectCloaked;
     pub const keepUnlimited = environment_mod.keepUnlimited;
     pub const nebulaDeathWarning = environment_mod.nebulaDeathWarning;
     pub const dangerousNebulaAt = environment_mod.dangerousNebulaAt;
@@ -2638,7 +2646,7 @@ test "golden hash: identical on every OS" {
     // The same simulation must produce exactly this state hash on every
     // platform (CI runs this test on Linux, Windows and macOS). If a
     // deliberate change to the simulation alters it, update the value.
-    try testing.expectEqual(@as(u64, 3666893254271150295), try goldenScenario(testing.allocator));
+    try testing.expectEqual(@as(u64, 10485757799263937999), try goldenScenario(testing.allocator));
 }
 
 test "artillery: the shell lands where the target was and its shockwave does the damage" {
@@ -3523,6 +3531,49 @@ test "cloaking: not targeted, cannot fire, revealed by detection" {
     w.get(c).?.position = .{ 550, 0, 0 }; // within its 600
     for (0..10) |_| w.step();
     try testing.expect(w.get(a).?.shields < 100);
+}
+
+test "scan area: whole cells of the map's 128-cell grid, as in fed04" {
+    // a2_fed04: 19600 x 12800, cells of 153.125; a neutral zone array
+    // (range 2000) covers 14 cells.
+    const bounds: [2][3]f32 = .{ .{ 0, 0, 0 }, .{ 19600, 0, 12800 } };
+    const a = World.ScanArea.init(bounds, .{ 13437, 0, 11974 }, 2000);
+    const half = [_]i32{ 14, 14, 14, 14, 13, 13, 13, 12, 11, 11, 10, 9, 7, 6, 3 };
+    try testing.expectEqual(@as(i32, 14), a.radius);
+    try testing.expectEqualSlices(i32, &half, a.half[0..15]);
+    try testing.expect(a.covers(.{ 15564, 0, 12013 })); // 2127 away
+    try testing.expect(!a.covers(.{ 15651, 0, 12100 })); // 2218 away, the next cell
+    try testing.expect(!World.ScanArea.init(null, .{ 13437, 0, 11974 }, 2000).covers(.{ 15564, 0, 12013 }));
+    // Off the map nothing is covered.
+    try testing.expect(!World.ScanArea.init(bounds, .{ 100, 0, 100 }, 2000).covers(.{ -400, 0, 100 }));
+}
+
+test "cloak detection is each team's own, shared with its allies" {
+    const detect = [_]types.Special{.{ .odf = "detect", .kind = .detect_cloak, .cost = 0, .duration = 10 }};
+    const plain: ObjectType = .{ .odf = "p", .kind = .ship, .max_health = 100, .range_scan = 1000 };
+    const sensor: ObjectType = .{ .odf = "d", .kind = .sensor, .max_health = 100, .range_scan = 500, .specials = &detect };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    const c = try w.spawn(makeEntity(&plain, 1, .{ 0, 0, 0 }, 0, "c"));
+    w.get(c).?.cloaked = true;
+    _ = try w.spawn(makeEntity(&plain, 2, .{ 300, 0, 0 }, 0, "near"));
+    const d = try w.spawn(makeEntity(&sensor, 3, .{ -300, 0, 0 }, 0, "detector"));
+    for ([_]bool{ true, false }) |fog| {
+        w.fog = fog;
+        w.setAlliances(&.{ 0, 1, 2, 3 });
+        w.updateVisibility();
+        try testing.expect(w.get(c).?.seenBy(1));
+        // Team 3's detector says nothing to team 2, however near it is.
+        try testing.expect(!w.get(c).?.seenBy(2) and !w.get(c).?.visibleTo(2));
+        try testing.expect(w.get(c).?.seenBy(3) and w.get(c).?.visibleTo(3));
+        w.setAlliances(&.{ 0, 1, 2, 2 });
+        w.updateVisibility();
+        try testing.expect(w.get(c).?.seenBy(2) and w.get(c).?.visibleTo(2));
+    }
+    // Out of the detector's reach it is gone at once.
+    w.get(d).?.position = .{ -600, 0, 0 };
+    w.updateVisibility();
+    try testing.expect(!w.get(c).?.seenBy(3) and !w.get(c).?.visibleTo(3));
 }
 
 test "overlapping ships separate" {

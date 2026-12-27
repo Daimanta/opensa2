@@ -336,13 +336,12 @@ pub const SpecialKind = enum {
     /// `speed_boost`: `speedModifier` x speed for a while.
     speed_boost,
     /// `cloakingdevice`: toggles cloak; cloaked ships cannot fire and are
-    /// not targeted unless revealed.
+    /// not targeted by teams that do not detect them.
     cloak,
     /// `detectcloak`: always on (the ODFs: "Always on, has no button and
     /// no hotkey"): cloaked enemies within the carrier's sensor range
     /// (the ODFs give no radius of their own: its `rangeScan`, with the
-    /// team's sensor upgrade) stay revealed, and for `duration`
-    /// (`detectTimer`) after.
+    /// team's sensor upgrade) are seen by the carrier's team.
     detect_cloak,
     /// `ionstorm_tp`: a torpedo that leaves an ion storm (`objectName`,
     /// class `ionstorm_obj`) where it lands: everything inside its

@@ -53,7 +53,7 @@ pub fn orderAttack(self: *World, id: u32, target_id: u32) void {
     if (self.orderLocked(id)) return;
     const t = self.get(target_id) orelse return;
     if (!t.targetable()) return;
-    if (self.get(id)) |e| if (e.alive and e.weapons().len > 0 and id != target_id and (t.team == e.team or t.visible()) and mayAttack(e, t)) {
+    if (self.get(id)) |e| if (e.alive and e.weapons().len > 0 and id != target_id and t.visibleTo(e.team) and mayAttack(e, t)) {
         e.attack = target_id;
         e.attack_ordered = true;
         e.capture = self.attackCaptures(e, t);
@@ -82,7 +82,7 @@ pub fn orderCapture(self: *World, id: u32, target_id: u32) void {
     // A colonised planet is boarded by beaming alone (no attack).
     if (t.object_type) |pt| if (pt.kind == .planet) return self.orderTransport(id, target_id);
     if (!t.targetable() or maxCrew(t) <= 0) return;
-    if (self.get(id)) |e| if (e.alive and id != target_id and t.team != e.team and t.visible() and e.crew > transporter_min_crew and self.raceMayBeam(e, t)) {
+    if (self.get(id)) |e| if (e.alive and id != target_id and t.team != e.team and t.visibleTo(e.team) and e.crew > transporter_min_crew and self.raceMayBeam(e, t)) {
         e.attack = target_id;
         e.attack_ordered = true;
         e.capture = true;
@@ -172,7 +172,7 @@ pub fn updateTarget(self: *World, e: *Entity) void {
         // CraftProcess::Valid_Target (0x43a2f0): a target that is no
         // longer an enemy (a derelict is neutral, Craft::
         // GetTeamRelation 0x4c9ba0) is dropped unless ordered.
-        if (!t.targetable() or (t.team != e.team and !t.visible())) {
+        if (!t.targetable() or !t.visibleTo(e.team)) {
             e.attack = null;
             e.attack_ordered = false;
         } else if (!e.attack_ordered and t.crewless()) {
@@ -184,7 +184,7 @@ pub fn updateTarget(self: *World, e: *Entity) void {
     var best: ?u32 = null;
     var best_d: f32 = std.math.floatMax(f32);
     for (self.entities.items) |*o| {
-        if (!o.targetable() or !self.hostile(e, o) or !o.visible()) continue;
+        if (!o.targetable() or !self.hostile(e, o) or !o.visibleTo(e.team)) continue;
         if (edgeDistance(e, r.centre, o) > r.radius) continue;
         const d = distance(e.position, o.position);
         if (d < best_d) {

@@ -232,18 +232,23 @@ pub const Minimap = struct {
             const p = toRender(e.position);
             const cx = (p[0] - (m.center[0] - m.radius)) / span * res;
             const cy = (p[2] - (m.center[2] - m.radius)) / span * res;
-            const cr = sr / span * res;
-            const x0: i32 = @intFromFloat(@max(@floor(cx - cr), 0));
-            const x1: i32 = @intFromFloat(@min(@ceil(cx + cr), res - 1));
-            const y0: i32 = @intFromFloat(@max(@floor(cy - cr), 0));
-            const y1: i32 = @intFromFloat(@min(@ceil(cy + cr), res - 1));
+            // The same cells the simulation sees by, reaching up to two
+            // past the range.
+            const area = sim.World.ScanArea.init(m.world.bounds, e.position, sr);
+            const reach = if (area.grid) |g| sr + 2 * g.cell else sr;
+            const cr = reach / span * res;
+            const x0: i32 = @intFromFloat(std.math.clamp(@floor(cx - cr), 0, res - 1));
+            const x1: i32 = @intFromFloat(std.math.clamp(@ceil(cx + cr), 0, res - 1));
+            const y0: i32 = @intFromFloat(std.math.clamp(@floor(cy - cr), 0, res - 1));
+            const y1: i32 = @intFromFloat(std.math.clamp(@ceil(cy + cr), 0, res - 1));
             var y = y0;
             while (y <= y1) : (y += 1) {
                 var x = x0;
                 while (x <= x1) : (x += 1) {
-                    const dx = @as(f32, @floatFromInt(x)) + 0.5 - cx;
-                    const dy = @as(f32, @floatFromInt(y)) + 0.5 - cy;
-                    if (dx * dx + dy * dy <= cr * cr) self.visible[@intCast(y * minimap_res + x)] = true;
+                    const wx = (@as(f32, @floatFromInt(x)) + 0.5) / res * span + m.center[0] - m.radius;
+                    const wz = (@as(f32, @floatFromInt(y)) + 0.5) / res * span + m.center[2] - m.radius;
+                    // Render space has z the other way round.
+                    if (area.covers(.{ wx, 0, -wz })) self.visible[@intCast(y * minimap_res + x)] = true;
                 }
             }
         }

@@ -1217,7 +1217,7 @@ pub fn drawTractors(m: *const MapState, view_proj: math.Mat4) void {
         if (tid == 0 or tid > m.world.entities.items.len) continue;
         const t = &m.world.entities.items[tid - 1];
         if (!t.alive) continue;
-        if (e.team != 1 and !e.visible() and !t.visible()) continue;
+        if (!e.visibleTo(1) and !t.visibleTo(1)) continue;
         const from = entityPosition(m, i);
         const to = entityPosition(m, t.id - 1);
         const d = math.sub(to, from);
@@ -1532,7 +1532,7 @@ pub fn drawShieldFx(m: *const MapState, view_proj: math.Mat4) void {
             continue;
         }
         i += 1;
-        if (e.team != 1 and !e.visible()) continue;
+        if (!e.visibleTo(1)) continue;
         const p = placedOf(m, @intCast(fx.entity + 1)) orelse continue;
         const model = modelFor(fx.geometry[0..fx.geometry_len]) orelse continue;
         const gpu = &(model.gpu orelse continue);
