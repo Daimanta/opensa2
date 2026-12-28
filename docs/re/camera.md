@@ -126,9 +126,18 @@ none) and `cfgTACTICAL_GRID_RENDER` choose what is drawn per camera;
   vanish.
 - **Radar.** RadarComponent::UpdateScanGridSprite (0x4e96c0) builds two
   128×128 layers. Cells in sight are clear. Others copy the texels of
-  the HUD sprites minimapFogSprite (`map_fog`, material "fog", 0.3) and
+  the HUD sprites minimapFogSprite (`map_fog`, material "fog": 0.3 is its
+  transparency, so 70% opaque; constructor 0x6445c0) and
   minimapShroudSprite (`map_shroud`, material "alpha"), from the fog and
   shroud grids.
+- **In the main view.** Terrain_Geometry::Render (0x593200) stretches the
+  radar's `fogTexture` and `shroudTexture` over the map as a plane at the
+  grid's height, up to the map's edge. The order is sky, grid, fog
+  (material "fog"), shroud (material "alphathreshold", opaque), without
+  depth test or writes; all objects are drawn after it. Only with
+  View_Record 0 (the overhead view). With View_Record 1 a `Shroud` object
+  is drawn instead if the player's profile asks for it (+0x45); opensa2
+  does not draw that one.
 - **CanUserSee.** GameObject::CanUserSee (0x4d5060) draws an object
   when its visibility mask meets the teams visible to the user. The
   exceptions are a profile debug switch, replay mode and ODF `hidden`,
@@ -173,5 +182,5 @@ none) and `cfgTACTICAL_GRID_RENDER` choose what is drawn per camera;
     the minimap grid so that seeing any part of a planet counts.
   - It hides everything else, including unexplored nebulae, from the 3D
     view and from picking.
-  - The minimap layers are resampled from the two sprites. Fog uses 30%
-    opacity, read from the "fog" material's 0.3 (an interpretation).
+  - The minimap layers are resampled from the two sprites; the fog is
+    70% opaque.

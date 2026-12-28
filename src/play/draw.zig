@@ -181,6 +181,27 @@ pub fn cullNebulae(m: *MapState, view: math.Mat4) void {
     }
 }
 
+/// The fog of war over the map (Terrain_Geometry::Render 0x593200): the
+/// minimap's fog and shroud stretched over the map at the grid's height,
+/// on top of the sky and the grid and under all objects. Only in the
+/// overhead view (View_Record 0), not in cutscenes.
+fn drawFogPlane(m: *const MapState, view_proj: math.Mat4) void {
+    if (state.hud == null) return;
+    const tex = state.minimap.tex orelse return;
+    const b = m.world.bounds orelse return;
+    const p = toRender(.{ b[0][0], 0, b[0][2] });
+    const q = toRender(.{ b[1][0], 0, b[1][2] });
+    const x0 = @min(p[0], q[0]);
+    const x1 = @max(p[0], q[0]);
+    const z0 = @min(p[2], q[2]);
+    const z1 = @max(p[2], q[2]);
+    // The texture covers a square of the map's longer side.
+    const span = m.radius * 2;
+    const left = m.center[0] - m.radius;
+    const top = m.center[2] - m.radius;
+    state.renderer.drawPlane(view_proj, .{ .{ x0, 0, z1 }, .{ x1, 0, z1 }, .{ x1, 0, z0 }, .{ x0, 0, z0 } }, tex.view, .{ (x0 - left) / span, (z0 - top) / span, (x1 - left) / span, (z1 - top) / span });
+}
+
 /// The world as seen through a camera: sky, objects, effects, combat; with
 /// `overlays` also the grid, selection, markers and paths (main view only).
 pub fn drawWorld(m: *MapState, view: math.Mat4, view_proj: math.Mat4, sky_proj: math.Mat4, overlays: bool) void {
@@ -195,6 +216,7 @@ pub fn drawWorld(m: *MapState, view: math.Mat4, view_proj: math.Mat4, sky_proj: 
     const cutscene = if (state.mission) |run| run.game.presentation.cineractive else false;
     const grid_mode = if (state.overview.enabled) state.overview.grid_mode[@intFromBool(state.tactical)] else 0;
     if (overlays and !cutscene and grid_mode != 2) state.renderer.drawLines(&m.grid, view_proj);
+    if (overlays and !cutscene and state.overview.enabled and !state.tactical) drawFogPlane(m, view_proj);
     updateGroupFades(m, view);
     cullNebulae(m, view);
     collectNebulaLights(m);

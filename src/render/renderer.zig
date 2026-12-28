@@ -196,6 +196,7 @@ pub const Renderer = struct {
     particle_pipelines: [3]sg.Pipeline,
     /// World quads (beams, shots): additive, no depth write.
     quad_pipeline: sg.Pipeline,
+    plane_pipeline: sg.Pipeline,
     /// Shaders behind the pipelines, destroyed with them (the shell makes
     /// a new renderer for every mission; the pools are small).
     gpu_shaders: [5]sg.Shader = @splat(.{}),
@@ -223,6 +224,7 @@ pub const Renderer = struct {
             .billboard_pipelines = undefined,
             .particle_pipelines = undefined,
             .quad_pipeline = undefined,
+            .plane_pipeline = undefined,
             .sampler = sg.makeSampler(.{
                 .min_filter = .LINEAR,
                 .mag_filter = .LINEAR,
@@ -319,6 +321,12 @@ pub const Renderer = struct {
         };
         quad_desc.colors[0].blend = .{ .enabled = true, .src_factor_rgb = .SRC_ALPHA, .dst_factor_rgb = .ONE };
         self.quad_pipeline = sg.makePipeline(quad_desc);
+        // The fog of war: over the sky and the grid, under everything else,
+        // whatever the depth.
+        quad_desc.depth.compare = .ALWAYS;
+        quad_desc.label = "fog-plane";
+        quad_desc.colors[0].blend = .{ .enabled = true, .src_factor_rgb = .SRC_ALPHA, .dst_factor_rgb = .ONE_MINUS_SRC_ALPHA, .src_factor_alpha = .ZERO, .dst_factor_alpha = .ONE };
+        self.plane_pipeline = sg.makePipeline(quad_desc);
 
         const bb_shader = sg.makeShader(shaders.billboardShader(backend));
         self.gpu_shaders[3] = bb_shader;
@@ -371,13 +379,23 @@ pub const Renderer = struct {
     /// A textured quad between four world-space corners (see
     /// shaders.QuadVsParams for the order), additive.
     pub fn drawQuad(self: *Renderer, view_proj: math.Mat4, corners: [4]math.Vec3, tex: Texture, uv: [4]f32, tint: [4]f32) void {
+        self.quad(self.quad_pipeline, self.sampler, view_proj, corners, tex.view, uv, tint);
+    }
+
+    /// The same, blended by the texture's alpha and without a depth test
+    /// (the fog of war over the map).
+    pub fn drawPlane(self: *Renderer, view_proj: math.Mat4, corners: [4]math.Vec3, view: sg.View, uv: [4]f32) void {
+        self.quad(self.plane_pipeline, self.sky_sampler, view_proj, corners, view, uv, @splat(1));
+    }
+
+    fn quad(_: *Renderer, pipeline: sg.Pipeline, sampler: sg.Sampler, view_proj: math.Mat4, corners: [4]math.Vec3, view: sg.View, uv: [4]f32, tint: [4]f32) void {
         var vs: shaders.QuadVsParams = .{ .mvp = view_proj, .corners = undefined, .uv = uv };
         for (corners, &vs.corners) |c, *o| o.* = .{ c[0], c[1], c[2], 1 };
         const fs: shaders.QuadFsParams = .{ .tint = tint };
-        sg.applyPipeline(self.quad_pipeline);
+        sg.applyPipeline(pipeline);
         var bind: sg.Bindings = .{};
-        bind.views[0] = tex.view;
-        bind.samplers[0] = self.sampler;
+        bind.views[0] = view;
+        bind.samplers[0] = sampler;
         sg.applyBindings(bind);
         sg.applyUniforms(0, sg.asRange(&vs));
         sg.applyUniforms(1, sg.asRange(&fs));
@@ -391,6 +409,7 @@ pub const Renderer = struct {
         for (self.billboard_pipelines) |p| sg.destroyPipeline(p);
         for (self.particle_pipelines) |p| sg.destroyPipeline(p);
         sg.destroyPipeline(self.quad_pipeline);
+        sg.destroyPipeline(self.plane_pipeline);
         for (self.gpu_shaders) |sh| sg.destroyShader(sh);
         sg.destroySampler(self.sampler);
         sg.destroySampler(self.sky_sampler);

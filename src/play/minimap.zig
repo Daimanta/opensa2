@@ -30,6 +30,10 @@ const voice = @import("sound.zig").voice;
 /// Texels per side of the minimap's fog grid (the game's radar texture).
 pub const minimap_res = 128;
 
+/// How strongly the fog covers what was seen before: the "fog" material's
+/// 0.3 is its transparency (ST3D_Material, 0x6445c0, keeps 1 - 0.3).
+const fog_alpha: u8 = 179;
+
 /// The minimap (the game's RadarComponent/MapRadar): a 128x128 grid over
 /// the map square, refreshed every half second, where cells the player's
 /// (and allies') scanners cover are clear, cells seen before are fogged and
@@ -256,7 +260,7 @@ pub const Minimap = struct {
         // RadarComponent::Render (0x4e8f40) draws the fog layer only with
         // the game's fog on and the shroud layer only with its shroud on
         // (instant action settings).
-        const fog_on = if (state.skirmish) |sk| sk.fog else true;
+        const fog_on = m.world.fog and (if (state.skirmish) |sk| sk.fog else true);
         const shroud_on = if (state.skirmish) |sk| sk.shroud else true;
         for (&self.explored, self.visible, 0..) |*ex, v, i| {
             if (v and explore) ex.* = true;
@@ -265,14 +269,14 @@ pub const Minimap = struct {
                 continue;
             }
             // RadarComponent::UpdateScanGridSprite: clear where seen now;
-            // elsewhere the fog sprite's texel (drawn with the 30%
-            // "fog" material) where seen before, else the shroud
-            // sprite's (opaque, "alpha" material).
+            // elsewhere the fog sprite's texel (the "fog" material: 30%
+            // see-through) where seen before, else the shroud sprite's
+            // (opaque, "alpha" material). Clear cells keep the fog's
+            // colour, so its edge blends without a dark rim.
             const px = self.pixels[i * 4 ..][0..4];
-            if (v) {
-                px.* = .{ 0, 0, 0, 0 };
-            } else if (ex.*) {
-                if (self.fog_texels) |f| px.* = .{ f[i * 4], f[i * 4 + 1], f[i * 4 + 2], 77 } else px.* = .{ 2, 4, 12, 120 };
+            if (v or ex.*) {
+                const alpha: u8 = if (v) 0 else fog_alpha;
+                if (self.fog_texels) |f| px.* = .{ f[i * 4], f[i * 4 + 1], f[i * 4 + 2], alpha } else px.* = .{ 2, 4, 12, alpha };
             } else {
                 if (self.shroud_texels) |s| px.* = s[i * 4 ..][0..4].* else px.* = .{ 2, 4, 12, 215 };
             }
