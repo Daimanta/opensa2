@@ -1104,12 +1104,6 @@ pub const NebulaFx = struct {
 /// (mPreWarpCheck's 0.6).
 pub const warp_engine_fraction: f32 = 0.6;
 
-/// Crew lost per second in a radioactive nebula (percent; assumption).
-pub const nebula_crew_loss: f32 = 2;
-/// Shield points regained per second in a metaphasic nebula (percent of
-/// the maximum; assumption).
-pub const metaphasic_rate: f32 = 5;
-
 /// Developer switches for testing by hand (set only by a `-Ddebug`
 /// build's chat commands; none of them is in the original). They are for
 /// team 1, the player.
@@ -1151,6 +1145,8 @@ pub const TeamUpgrades = struct {
     shot_delay: f32 = 1,
     /// Engines (any level): combat and impulse speed x this.
     speed: f32 = 1,
+    /// Life support from level 2: `lifeSupportLoss` x this.
+    crew_loss: f32 = 1,
     /// Sensors from level 2: scan range x this.
     scan: f32 = 1,
 };
@@ -1965,6 +1961,8 @@ pub const World = struct {
     pub const orderRepair = repair_mod.orderRepair;
     pub const orderPriorityRepair = repair_mod.orderPriorityRepair;
     pub const orderMend = repair_mod.orderMend;
+    pub const canMend = repair_mod.canMend;
+    pub const mending = repair_mod.mending;
     pub const friends = repair_mod.friends;
     pub const nearestFacility = repair_mod.nearestFacility;
     pub const needsRepair = repair_mod.needsRepair;
@@ -3222,7 +3220,7 @@ test "a plain move does not warp" {
 test "nebulae: shields off, weapons off, damage, metaphasic recharge" {
     const cerulean: ObjectType = .{ .odf = "neb", .kind = .nebula, .effect_radius = 300, .nebula = .{ .nebula_type = 5, .disable_weapons = true, .disable_shields = true } };
     const metreon: ObjectType = .{ .odf = "neb2", .kind = .nebula, .effect_radius = 300, .nebula = .{ .nebula_type = 2, .damage = 25 } };
-    const metaphasic: ObjectType = .{ .odf = "neb3", .kind = .nebula, .effect_radius = 300, .nebula = .{ .nebula_type = 4 } };
+    const metaphasic: ObjectType = .{ .odf = "neb3", .kind = .nebula, .effect_radius = 300, .nebula = .{ .nebula_type = 4, .regen = 15 } };
     const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 100, .radius = 20, .movement = .{ .max_speed = 100 } };
     var w = World.init(testing.allocator, 1);
     defer w.deinit();
@@ -3535,6 +3533,42 @@ test "cloaking: not targeted, cannot fire, revealed by detection" {
     w.get(c).?.position = .{ 550, 0, 0 }; // within its 600
     for (0..10) |_| w.step();
     try testing.expect(w.get(a).?.shields < 100);
+}
+
+test "cloaking: an attack order decloaks in weapon range; idle only when hit" {
+    const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 10, .speed = 1e6 } };
+    const weapons = [_]types.Weapon{gun};
+    const ship: ObjectType = .{ .odf = "s", .kind = .ship, .max_health = 1000, .range_scan = 3000, .weapons = &weapons, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 2 } };
+    const hulk: ObjectType = .{ .odf = "h", .kind = .ship, .max_health = 1000, .range_scan = 3000 };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    const a = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, 0 }, 0, "a"));
+    const b = try w.spawn(makeEntity(&hulk, 2, .{ 300, 0, 0 }, 0, "b"));
+    w.get(a).?.cloaked = true;
+    for (0..30) |_| w.step();
+    // An enemy next to it does not draw it out.
+    try testing.expect(w.get(a).?.cloaked);
+    try testing.expect(w.get(a).?.attack == null);
+    // Out of range it closes in cloaked, then decloaks and fires.
+    w.get(b).?.position = .{ 1500, 0, 0 };
+    w.orderAttack(a, b);
+    for (0..20) |_| w.step();
+    try testing.expect(w.get(a).?.cloaked);
+    for (0..300) |_| w.step();
+    try testing.expect(!w.get(a).?.cloaked);
+    const hurt = w.get(b).?.shields < 1000 or w.get(b).?.health < 1000;
+    try testing.expect(hurt);
+    // Idle and cloaked again: a hit brings it out.
+    w.get(a).?.attack = null;
+    w.get(a).?.attack_ordered = false;
+    w.get(a).?.goal = null;
+    w.get(a).?.post = w.get(a).?.position;
+    w.get(a).?.cloaked = true;
+    w.step();
+    try testing.expect(w.get(a).?.cloaked);
+    w.get(a).?.last_hit_tick = w.tick;
+    w.step();
+    try testing.expect(!w.get(a).?.cloaked);
 }
 
 test "scan area: whole cells of the map's 128-cell grid, as in fed04" {
@@ -3998,6 +4032,34 @@ test "transport: shields drop while a party is in transit; no party below red cr
         if (w.boarding.items.len > 0 and w.get(a).?.shields == 0) saw_down = true;
     }
     try testing.expect(saw_down);
+}
+
+test "repair ships: from their beam's range, no crew, friends that need it only" {
+    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 500, .max_crew = 100, .costs = .{ .crew = 100 } };
+    const mender: ObjectType = .{ .odf = "rep", .kind = .ship, .max_health = 100, .repair_rate = 0.5, .range_scan = 800, .mine_beam = .{ .range = 200 }, .movement = .{ .max_speed = 150, .accel = 2, .turn_rate = 3 } };
+    var w = World.init(testing.allocator, 6);
+    defer w.deinit();
+    w.teams[1].crew = 1000;
+    const a = try w.spawn(makeEntity(&ship, 1, .{ 180, 0, 0 }, 0, "a"));
+    const foe = try w.spawn(makeEntity(&ship, 2, .{ 0, 0, 900 }, 0, "foe"));
+    const r = try w.spawn(makeEntity(&mender, 1, .{ 0, 0, 0 }, 0, "r"));
+    try testing.expect(!w.canMend(w.get(r).?, w.get(a).?)); // whole
+    w.get(a).?.health = 100;
+    w.get(a).?.crew = 40;
+    w.get(foe).?.health = 100;
+    try testing.expect(w.canMend(w.get(r).?, w.get(a).?));
+    try testing.expect(!w.canMend(w.get(r).?, w.get(r).?));
+    try testing.expect(!w.canMend(w.get(r).?, w.get(foe).?));
+    w.orderMend(r, a);
+    w.step();
+    // 180 away: the beam reaches it at once.
+    try testing.expectEqual(@as(?u32, a), w.mending(w.get(r).?));
+    try testing.expect(w.get(a).?.health > 100);
+    for (0..12 * tick_rate) |_| w.step();
+    try testing.expectEqual(@as(f32, 500), w.get(a).?.health);
+    try testing.expectEqual(@as(f32, 40), w.get(a).?.crew);
+    try testing.expect(w.get(r).?.duty == .none);
+    try testing.expectEqual(@as(?u32, null), w.mending(w.get(r).?));
 }
 
 test "repair: one ship at a time in the dock; repair ships mend allies on their own" {
@@ -5322,4 +5384,29 @@ test "a gun that outranges its ship's sensors needs a spotter; sensors out sees 
     try testing.expectEqual(@as(f32, 900), w.scanRange(w.get(a).?));
     w.get(a).?.offline |= @as(u8, 1) << @intCast(@backingInt(types.Subsystem.sensors));
     try testing.expectEqual(@as(f32, 125), w.scanRange(w.get(a).?));
+}
+
+test "nebulae: overlapping clouds count once, stations too; crew loss without life support" {
+    const metreon: ObjectType = .{ .odf = "m", .kind = .nebula, .effect_radius = 300, .nebula = .{ .nebula_type = 2, .damage = 25 } };
+    const radioactive: ObjectType = .{ .odf = "r", .kind = .nebula, .effect_radius = 300, .nebula = .{ .nebula_type = 1, .disable_crew = true } };
+    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 1000, .radius = 20, .costs = .{ .crew = 200 }, .life_support_loss = 2, .movement = .{ .max_speed = 100 } };
+    const base: ObjectType = .{ .odf = "base", .kind = .station, .max_health = 1000, .radius = 20 };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    for (0..5) |_| _ = try w.spawn(makeEntity(&metreon, 0, .{ 0, 0, 0 }, 0, "n"));
+    for (0..5) |_| _ = try w.spawn(makeEntity(&radioactive, 0, .{ 3000, 0, 0 }, 0, "n"));
+    const a = try w.spawn(makeEntity(&ship, 1, .{ 100, 0, 0 }, 0, "a"));
+    const b = try w.spawn(makeEntity(&base, 1, .{ -100, 0, 0 }, 0, "b"));
+    const c = try w.spawn(makeEntity(&ship, 1, .{ 3000, 0, 0 }, 0, "c"));
+    try w.buildNav();
+    w.get(c).?.crew = 100;
+    const before = [2]f32{ w.get(a).?.health + w.get(a).?.shields, w.get(b).?.health + w.get(b).?.shields };
+    for (0..2 * tick_rate) |_| w.step();
+    // 25 a second, not 125 (some goes to systems and crew instead).
+    for ([_]u32{ a, b }, before) |id, was| {
+        const lost = was - w.get(id).?.health - w.get(id).?.shields;
+        try testing.expect(lost > 38 and lost < 51);
+    }
+    // 2% of the crew aboard plus one: about 3 a second from 100.
+    try testing.expectApproxEqAbs(@as(f32, 94.1), w.get(c).?.crew, 0.2);
 }

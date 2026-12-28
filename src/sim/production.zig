@@ -676,7 +676,7 @@ pub fn updateUpgrades(self: *World) void {
             0 => if (lv == 2) 0 else if (lv == 3) 1 else continue,
             1 => 0,
             2 => if (lv == 2) 0 else if (lv == 3) 1 else continue,
-            4 => if (lv >= 2) 0 else continue,
+            3, 4 => if (lv >= 2) 0 else continue,
             else => continue,
         };
         const seen = &best[@intCast(e.team)][sys][slot];
@@ -694,6 +694,7 @@ pub fn updateUpgrades(self: *World) void {
             } else {
                 up.shot_delay = m;
             },
+            3 => up.crew_loss = m,
             else => up.scan = m,
         }
     }

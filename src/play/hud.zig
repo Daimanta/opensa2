@@ -47,6 +47,7 @@ const minimapCentre = @import("input.zig").minimapCentre;
 const moveCursor = @import("input.zig").moveCursor;
 const odfTipKeys = @import("tooltips.zig").odfTipKeys;
 const orderAttackWith = @import("input.zig").orderAttackWith;
+const mendPick = @import("input.zig").mendPick;
 const orderMove = @import("input.zig").orderMove;
 const ownMovers = @import("select.zig").ownMovers;
 const ownSelected = @import("select.zig").ownSelected;
@@ -348,7 +349,10 @@ pub fn pendingOrder(m: *MapState, o: Order) void {
         .mend => {
             const picked = pickShip(m) orelse return;
             const te = m.world.entities.items[m.placed.items[picked].entity];
+            const mp = mendPick(m) orelse return announce("InvalidAction", 1, null, m.player_race);
+            if (!mp.can) return announce("InvalidAction", 1, null, m.player_race);
             for (ownSelected(m)) |id| if (id != te.id) m.world.orderMend(id, te.id);
+            mp.speak(m);
         },
         .harvest => {
             const picked = pickShip(m) orelse return;
@@ -461,7 +465,7 @@ pub fn cursorName(m: *MapState) []const u8 {
         .guard => "c_guard",
         .patrol => "c_patrol",
         .rally => "c_rally",
-        .mend => if (pickShip(m)) |pi| (if (sim.World.needsRepair(&m.world.entities.items[m.placed.items[pi].entity])) "c_repair" else "c_norepair") else "c_norepair",
+        .mend => if (mendPick(m)) |mp| (if (mp.can) "c_repair" else "c_norepair") else "c_norepair",
         // GetAction for the transport mode: c_notransport when
         // CanStartTransportingTo fails for every selected transporter.
         .transport => blk: {
@@ -531,6 +535,7 @@ pub fn cursorName(m: *MapState) []const u8 {
             }
             if (any_colony) return if (can) "c_colonize" else "c_nocolonize";
         }
+        if (mendPick(m)) |mp| return if (mp.can) "c_repair" else "c_norepair";
         if (own and miner and tt != null and tt.?.resource != null) return "c_mining";
         // The red target cursor: a ship of the selection may attack it
         // (a planet only when an enemy holds it and the ship has

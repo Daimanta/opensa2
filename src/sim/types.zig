@@ -281,8 +281,12 @@ pub const Nebula = struct {
     disable_sensors: bool = false,
     disable_crew: bool = false,
     disable_cloak: bool = false,
-    /// `damageValue`, taken as damage per second.
+    /// `damageValue`: damage per second.
     damage: f32 = 0,
+    /// `regenValue`: shield points regained per second.
+    regen: f32 = 0,
+    /// `repairValue`: points every subsystem is repaired per second.
+    repair: f32 = 0,
     hide_contents: bool = false,
     /// Its point light ("Nebula Glow", NebulaClass +0x22c..): the colour
     /// (`red_glow`, `green_glow`, `blue_glow`, 0.5 each by default), how
@@ -847,6 +851,9 @@ pub const ObjectType = struct {
     event_select: []const u8 = "",
     event_move: []const u8 = "",
     event_attack: []const u8 = "",
+    /// Repair ships, ordered to repair a ship or a station.
+    event_mend_ship: []const u8 = "",
+    event_mend_station: []const u8 = "",
     /// The captain's own alert voices (`eventRedAlert` ...; few ODFs have
     /// them). Without one the computer voice answers (Computer*Alert).
     event_red_alert: []const u8 = "",
@@ -979,6 +986,8 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
     t.event_select = obj.getString("eventSelect") orelse "";
     t.event_move = obj.getString("eventMove") orelse obj.getString("eventAcknowledge") orelse "";
     t.event_attack = obj.getString("eventAttack") orelse obj.getString("eventAcknowledge") orelse "";
+    t.event_mend_ship = obj.getString("eventRepairTargetShip") orelse "";
+    t.event_mend_station = obj.getString("eventRepairTargetStation") orelse "";
     t.event_red_alert = obj.getString("eventRedAlert") orelse "";
     t.event_yellow_alert = obj.getString("eventYellowAlert") orelse "";
     t.event_green_alert = obj.getString("eventGreenAlert") orelse "";
@@ -1004,6 +1013,8 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
         .disable_crew = obj.getBool("disableCrew") orelse false,
         .disable_cloak = obj.getBool("disableCloak") orelse false,
         .damage = obj.getFloat("damageValue") orelse 0,
+        .regen = obj.getFloat("regenValue") orelse 0,
+        .repair = obj.getFloat("repairValue") orelse 0,
         .hide_contents = obj.getBool("hideContents") orelse false,
         .glow = .{ obj.getFloat("red_glow") orelse 0.5, obj.getFloat("green_glow") orelse 0.5, obj.getFloat("blue_glow") orelse 0.5 },
         .glow_range = .{ obj.getFloat("red_glow_range") orelse 0, obj.getFloat("green_glow_range") orelse 0, obj.getFloat("blue_glow_range") orelse 0 },
@@ -1587,7 +1598,8 @@ fn loadSpecial(gpa: Allocator, db: *odf.Database, name: []const u8) !?Special {
 
 /// Null when the weapon or its ordnance is missing, does no damage, or is
 /// a special weapon.
-/// A mining beam as drawn (MiningBeam::Submit 0x57d1e0): its model
+/// A mining beam (or a repair ship's, the same class) as drawn
+/// (MiningBeam::Submit 0x57d1e0): its model
 /// (`shotGeometry`) from the hardpoint to the target, scaled by
 /// (`radiusScale`, `radiusScale`, length / `lengthScale`).
 pub const MineBeam = struct {
@@ -1601,6 +1613,9 @@ pub const MineBeam = struct {
     /// `lifeSpan`): mostly on, briefly off.
     period: f32 = 0,
     on: f32 = 0,
+    /// The weapon's `range` and `fireSound`.
+    range: f32 = 0,
+    sound: []const u8 = "",
 };
 
 fn loadMineBeam(gpa: Allocator, db: *odf.Database, name: []const u8) ?MineBeam {
@@ -1618,6 +1633,8 @@ fn loadMineBeam(gpa: Allocator, db: *odf.Database, name: []const u8) ?MineBeam {
         .length_scale = @max(ord.getFloat("lengthScale") orelse 1, 0.01),
         .period = obj.getFloat("shotDelay") orelse 0,
         .on = ord.getFloat("lifeSpan") orelse 0,
+        .range = obj.getFloat("range") orelse 0,
+        .sound = gpa.dupe(u8, obj.getString("fireSound") orelse "") catch "",
     };
 }
 

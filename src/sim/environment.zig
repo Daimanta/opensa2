@@ -12,8 +12,6 @@ const NebulaFx = world.NebulaFx;
 const ObjectType = world.ObjectType;
 const fmath = @import("fmath.zig");
 const dt = world.dt;
-const metaphasic_rate = world.metaphasic_rate;
-const nebula_crew_loss = world.nebula_crew_loss;
 const destroy = World.destroy;
 const distance = World.distance;
 const maxCrew = World.maxCrew;
@@ -211,20 +209,33 @@ pub fn dangerousNebulaAt(self: *const World, at: [3]f32) bool {
     return false;
 }
 
+/// Nebula_Map::Apply_Nebula_Effects_To_All_Craft (0x482b50): every
+/// craft (stations too) takes the effects of each nebula class it is in
+/// once, however many nebulae of that class overlap there.
 pub fn updateNebula(self: *World, e: *Entity) void {
     e.nebula = 0;
     e.nebula_speed_limit = -1;
-    if (!e.movement.canMove()) return;
     const t = e.object_type orelse return;
+    if (!e.movement.canMove() and !types.isStation(t.kind)) return;
+    // A phase cloak (PhaseCloakDevice::Simulate 0x66bef0 sets +0x10f)
+    // keeps nebulae out.
+    if (e.cloaked) for (e.specials()) |sp| if (sp.kind == .cloak and sp.drain > 0) return;
     // NebulaClass::EffectAction (0x49e4d0) lowers the controller's
     // speed limit, which starts each frame at the craft's top speed.
     const impulse = self.impulseOf(e);
     var limit = @max(impulse, e.movement.warp_speed);
     var in_harm = false;
+    var applied: [16]*const ObjectType = undefined;
+    var n_applied: usize = 0;
     for (self.nebulae.items) |id| {
         const n = self.get(id).?;
         const nt = n.object_type.?;
         if (distance(e.position, n.position) > nt.effect_radius) continue;
+        if (std.mem.indexOfScalar(*const ObjectType, applied[0..n_applied], nt) != null) continue;
+        if (n_applied < applied.len) {
+            applied[n_applied] = nt;
+            n_applied += 1;
+        }
         const fx = nt.nebula.?;
         if (fx.max_speed_fraction > 0) {
             const v = impulse * fx.max_speed_fraction;
@@ -238,6 +249,14 @@ pub fn updateNebula(self: *World, e: *Entity) void {
         if (fx.hide_contents) e.nebula |= NebulaFx.hidden;
         if (fx.nebula_type == 4) e.nebula |= NebulaFx.metaphasic;
         if (fx.damage > 0) self.applyDamage(e, fx.damage * dt, .{});
+        // Craft::AddShields (0x4c8a20) and RepairAllSystems (0x4c8da0).
+        if (!e.crewless()) {
+            const full = self.maxShields(e);
+            if (fx.regen > 0 and e.shields < full) e.shields = @min(e.shields + fx.regen * dt, full);
+            if (fx.repair > 0) for (&e.systems, t.subsystems) |*sys, max| {
+                if (sys.* < max) sys.* = @min(sys.* + fx.repair * dt, max);
+            };
+        }
         if (fx.nebula_type == 1 or fx.nebula_type == 2) in_harm = true;
         if (fx.damage > 0 or fx.disable_crew) self.nebulaDeathWarning(e, t, fx.disable_crew);
     }
@@ -248,8 +267,6 @@ pub fn updateNebula(self: *World, e: *Entity) void {
     e.nebula_warned = in_harm;
     if (limit < @max(impulse, e.movement.warp_speed)) e.nebula_speed_limit = limit;
     if (e.nebula & NebulaFx.shields != 0) e.shields = 0;
-    if (e.nebula & NebulaFx.crew != 0) e.crew = @max(e.crew - t.costs.crew * nebula_crew_loss / 100 * dt, 0);
-    if (e.nebula & NebulaFx.metaphasic != 0) e.shields = @min(e.shields + t.max_health * metaphasic_rate / 100 * dt, t.max_health);
 }
 
 /// Shield recharge, subsystem repair, life support, special energy and
@@ -292,7 +309,14 @@ pub fn updateSystems(self: *World, e: *Entity) void {
         if (sys.* < max and !e.crewless() and e.can_self_repair) sys.* = @min(sys.* + dt * repair_mod / (rt * self.crewMultiplier(e, .repair) * @max(strength, 0.01)), max);
         if (sys.* >= max) e.offline &= ~(@as(u8, 1) << @intCast(k));
     }
-    if (e.disabled(.life_support)) e.crew = @max(e.crew - t.costs.crew * t.life_support_loss / 100 * dt, 0);
+    // Craft::HandleLifeSupport (0x4c9540): without life support, knocked
+    // out or by a `disableCrew` nebula, `lifeSupportLoss` percent of the
+    // crew aboard and one more die per second. Planets are exempt
+    // (Planet::HandleLifeSupport 0x4b64c0).
+    if ((e.disabled(.life_support) or e.nebula & NebulaFx.crew != 0) and t.kind != .planet) {
+        const loss = t.life_support_loss * self.teamUpgrades(e.team).crew_loss;
+        if (loss > 0) e.crew = @max(e.crew - (e.crew * loss / 100 + 1) * dt, 0);
+    }
 }
 
 /// Ion storms (`IonStorm::EffectAction`): damageValue x the frame time

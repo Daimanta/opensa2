@@ -42,6 +42,14 @@ pub fn playWorldSounds(m: *MapState) void {
         const sp = spatial(entityPosition(m, f.shooter - 1));
         a.play(weapons[f.mount].fire_sound, sp.gain * 0.6, sp.pan);
     }
+    // A repair ship's beam sounds each time it is fired.
+    for (m.world.entities.items, 0..) |*e, i| {
+        const mb = (e.object_type orelse continue).mine_beam orelse continue;
+        if (mb.sound.len == 0 or m.world.tick == 0 or m.world.mending(e) == null) continue;
+        if (!sim.World.beamOn(e, m.world.tick) or sim.World.beamOn(e, m.world.tick - 1)) continue;
+        const sp = spatial(entityPosition(m, i));
+        a.play(mb.sound, sp.gain * 0.6, sp.pan);
+    }
     // Craft::TransporterSimulate (0x4c7d40): every party sent plays
     // transprt.wav at the transporter and at its target.
     for (m.world.parties.items) |p| {
@@ -208,7 +216,7 @@ pub fn saveEventLocation(at: math.Vec3) void {
 /// A unit's voice response (events.dat), for team-1 units, in its current
 /// race (GameEvent::TriggerEvent with no race takes the object's
 /// [+0xfc], which capture swaps): a captured ship speaks for its captors.
-pub fn voice(m: *MapState, placed_index: usize, kind: enum { select, move, attack }) void {
+pub fn voice(m: *MapState, placed_index: usize, kind: enum { select, move, attack, mend_ship, mend_station }) void {
     const a = if (state.audio) |*x| x else return;
     const e = &m.world.entities.items[m.placed.items[placed_index].entity];
     if (e.team != 1) return;
@@ -217,6 +225,8 @@ pub fn voice(m: *MapState, placed_index: usize, kind: enum { select, move, attac
         .select => t.event_select,
         .move => t.event_move,
         .attack => t.event_attack,
+        .mend_ship => t.event_mend_ship,
+        .mend_station => t.event_mend_station,
     };
     a.playEvent(event, if (e.race().len > 0) e.race() else m.player_race, 0.9);
 }

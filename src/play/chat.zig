@@ -13,6 +13,7 @@ const link = &@import("link.zig").link;
 const ChatLine = @import("state.zig").ChatLine;
 const ChatText = @import("state.zig").ChatText;
 const groundPoint = @import("input.zig").groundPoint;
+const toRender = @import("frame.zig").toRender;
 const syncSpawned = @import("models.zig").syncSpawned;
 const textAt = @import("hud.zig").textAt;
 
@@ -165,7 +166,7 @@ pub fn devCommand(line: []const u8) void {
         const t = state.types.get(name) catch return devNote("out of memory", .{});
         if (t.missing) return devNote("no such object: {s}", .{name});
         const at = groundPoint(0) orelse return devNote("point at the map", .{});
-        _ = m.world.spawn(sim.makeEntity(t, team, at, 0, "dev")) catch return;
+        _ = m.world.spawn(sim.makeEntity(t, team, toRender(at), 0, "dev")) catch return;
         syncSpawned(m);
         devNote("spawned {s} for team {d}", .{ name, team });
     } else if (std.ascii.eqlIgnoreCase(cmd, "colonize") or std.ascii.eqlIgnoreCase(cmd, "colonise")) {

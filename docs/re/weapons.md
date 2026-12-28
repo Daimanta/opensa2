@@ -271,6 +271,22 @@ Order: shield generator, engines, weapons, life support, sensors.
 - opensa2 measures both keeping and choosing targets between the hulls,
   as firing already did (Weapon::mAbleToHit).
 
+## Attacking from under cloak
+
+- A fully cloaked craft does not fire (Craft::FireAtRegular 0x4c3262)
+  unless a cloak enhancer reaches it (+0x240 > 0).
+- **Ordered to attack** it closes in cloaked and decloaks once it is in
+  weapon range and has a valid target (CraftProcess::Attack 0x437c7d to
+  0x437cb5). An order to use a special weapon (command +0x40) does not
+  decloak it there.
+- **Idle** it ignores enemies, unless it was hit in the last second
+  (CraftProcess::Stop 0x43454b); then it decloaks and attacks. Not on
+  green alert.
+- **Guarding** it decloaks when its ward was hit in the last second
+  (CraftProcess::Guard 0x432be3).
+- Moving or patrolling it stays cloaked and does not fire.
+- opensa2: `updateTarget` / `leavesCloak` in combat.zig.
+
 ## Closing in (CraftProcess::Attack 0x437b50)
 
 - ShouldWeMoveCloserToTarget (0x438a80): not for a ship in a Borg

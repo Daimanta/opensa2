@@ -419,7 +419,7 @@ pub fn click(button: sapp.Mousebutton, shift: bool) void {
         switch (button) {
             .LEFT => if (m.selection.items.len > 0 and !clickedOwnUnit(m)) {
                 rightClick(m);
-                voice(m, m.selection.items[0], if (pickShip(m) != null) .attack else .move);
+                orderVoice(m);
                 return;
             },
             .RIGHT => {
@@ -494,7 +494,7 @@ pub fn click(button: sapp.Mousebutton, shift: bool) void {
         },
         .RIGHT => {
             rightClick(m);
-            if (m.selection.items.len > 0) voice(m, m.selection.items[0], if (pickShip(m) != null) .attack else .move);
+            orderVoice(m);
         },
         else => {},
     }
@@ -516,8 +516,52 @@ pub fn clickedOwnUnit(m: *MapState) bool {
     return m.world.entities.items[m.placed.items[i].entity].team == 1;
 }
 
-/// Right-click on an object: freighters mine a moon, armed objects attack
-/// anything not on their team; everything else (and right-clicks on empty
+/// A selected repair ship with the pointer on another of the player's or
+/// an ally's crafts.
+pub const MendPick = struct {
+    /// The repair ship (index into `placed`) that speaks.
+    mender: usize,
+    target: u32,
+    station: bool,
+    /// It needs repair; otherwise the order is refused.
+    can: bool,
+
+    pub fn speak(self: MendPick, m: *MapState) void {
+        if (self.can) voice(m, self.mender, if (self.station) .mend_station else .mend_ship);
+    }
+};
+
+pub fn mendPick(m: *MapState) ?MendPick {
+    const picked = pickShip(m) orelse return null;
+    const te = &m.world.entities.items[m.placed.items[picked].entity];
+    const tt = te.object_type orelse return null;
+    const station = sim.types.isStation(tt.kind);
+    if (!station and tt.kind != .ship) return null;
+    if (!m.world.friends(1, te.team)) return null;
+    for (m.selection.items) |sel| {
+        if (sel == picked) continue;
+        const e = &m.world.entities.items[m.placed.items[sel].entity];
+        if (!isMender(e)) continue;
+        return .{ .mender = sel, .target = te.id, .station = station, .can = m.world.canMend(e, te) };
+    }
+    return null;
+}
+
+fn isMender(e: *const sim.Entity) bool {
+    const t = e.object_type orelse return false;
+    return e.team == 1 and e.complete() and t.repair_rate > 0;
+}
+
+/// The selection's answer to a right-click order.
+fn orderVoice(m: *MapState) void {
+    if (m.selection.items.len == 0) return;
+    if (!state.alt) if (mendPick(m)) |mp| return mp.speak(m);
+    voice(m, m.selection.items[0], if (pickShip(m) != null) .attack else .move);
+}
+
+/// Right-click on an object: freighters mine a moon, repair ships repair
+/// a friend, armed objects attack anything not on their team; everything
+/// else (and right-clicks on empty
 /// space) moves there.
 pub fn rightClick(m: *MapState) void {
     var movers: std.ArrayList(usize) = .empty;
@@ -554,6 +598,7 @@ pub fn rightClick(m: *MapState) void {
     var attackers: std.ArrayList(usize) = .empty;
     defer attackers.deinit(state.gpa);
     var attack_target: u32 = 0;
+    const mend = mendPick(m);
     for (m.selection.items) |sel| {
         const e = m.world.entities.items[m.placed.items[sel].entity];
         if (picked) |i| if (i != sel) {
@@ -563,6 +608,12 @@ pub fn rightClick(m: *MapState) void {
             // AiCommand 38).
             if (tt != null and tt.?.kind == .planet and e.team == 1 and sim.World.colonizeSpecial(&e) != null) {
                 if (m.world.canColonize(&e, &te)) m.world.orderColonize(e.id, te.id);
+                continue;
+            }
+            // RepairShip::GetAction (0x4b9320): on a friend, repair it, or
+            // the disabled repair action (0x4027) when it needs none.
+            if (mend != null and isMender(&e)) {
+                if (mend.?.can) m.world.orderMend(e.id, te.id);
                 continue;
             }
             const is_moon = tt != null and tt.?.resource != null;
@@ -580,6 +631,7 @@ pub fn rightClick(m: *MapState) void {
         if (m.placed.items[sel].mobile) movers.append(state.gpa, sel) catch return;
     }
     if (attack_target != 0) orderAttackWith(m, attackers.items, attack_target);
+    if (mend != null and !mend.?.can and movers.items.len == 0) announce("InvalidAction", 1, null, m.player_race);
     orderMove(m, movers.items, false);
 }
 

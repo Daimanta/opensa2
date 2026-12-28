@@ -166,6 +166,40 @@ pub fn damageSystem(self: *World, id: u32, k: types.Subsystem, amount: f32) void
 /// Keeps an ordered target until it dies; otherwise picks the nearest
 /// hostile target within weapon range (ties: lowest id).
 pub fn updateTarget(self: *World, e: *Entity) void {
+    // A cloaked ship (without a cloak enhancer's leave to fire) attacks
+    // only on orders or when provoked, and drops its cloak to do so.
+    const hiding = e.cloaked and e.cloak_fire <= 0;
+    if (hiding and !e.attack_ordered and !leavesCloak(self, e)) {
+        e.attack = null;
+        return;
+    }
+    chooseTarget(self, e);
+    if (!hiding) return;
+    // CraftProcess::Attack (0x437cb5) calls Decloak once the target is
+    // within weapon range (0x438a80 returns before that otherwise).
+    const t = self.get(e.attack orelse return).?;
+    if (self.mayFireAt(e, t) and edgeDistance(e, e.position, t) <= e.maxRange()) e.cloaked = false;
+}
+
+/// Whether a cloaked ship without an attack order goes for a target:
+/// one sent to hunt; an idle one hit in the last second (CraftProcess::
+/// Stop 0x43454b); a guard whose ward was (CraftProcess::Guard
+/// 0x432be3). Moving or patrolling it stays cloaked.
+fn leavesCloak(self: *const World, e: *const Entity) bool {
+    return switch (e.duty) {
+        .hunt => true,
+        .guard => if (self.getConst(e.duty_target)) |g| g.alive and hitLately(self, g) else false,
+        .none => (e.goal == null or e.self_goal) and hitLately(self, e),
+        else => false,
+    };
+}
+
+/// GameObject::WasAttackedWithin (0x4d1530) one second.
+fn hitLately(self: *const World, e: *const Entity) bool {
+    return e.last_hit_tick > 0 and self.tick - e.last_hit_tick <= tick_rate;
+}
+
+fn chooseTarget(self: *World, e: *Entity) void {
     const reach = self.targetReach(e);
     if (e.attack) |id| {
         const t = self.get(id).?;

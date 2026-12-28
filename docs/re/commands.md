@@ -63,7 +63,13 @@ and patrol.
 - **Repair ships** (`repairRate`: Klingon 0.15, repair base 0.25, Romulan
   0.4) mend allies at that fraction of the dry-dock rates. Idle, they look
   every 4 s (`LookForRepairTargets`) for allies in sensor range that need
-  repair; **Repair other** (`repairOther.odf`) picks one.
+  repair; **Repair other** (`repairOther.odf`) picks one, and so does a
+  right-click on a friend (RepairShip::GetAction 0x4b9320: the disabled
+  action 0x4027, cursor c_norepair, when it needs no repair).
+  They repair from their beam's range (gRepairBeam, 200 between the hulls)
+  while closing in to 50 (RepairShipProcess::mRepairing 0x43f710), restore
+  no crew (RepairShip::Simulate 0x4b9430 passes crew rate 0) and fire the
+  beam (`wRepairOther`, repairOther.wav) every 1.5 s for 1.25 s.
 - Computer players' repair trips (CraftProcess::mAIShouldRepair
   0x438060): only AI-controlled crafts, not transporting or busy
   producing, and only if the team has a repair facility (Shipyard::

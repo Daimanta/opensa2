@@ -1970,10 +1970,11 @@ pub fn drawCombat(m: *const MapState, view_proj: math.Mat4, view: math.Mat4) voi
         } else state.renderer.drawLines(&state.beam_hit, math.mul(view_proj, segment(from, to)));
     }
     // Mining beams: freighters to their moon while mining, orbital
-    // processing facilities to the planet they extract from.
+    // processing facilities to the planet they extract from. Repair
+    // ships' beams to what they repair.
     for (m.world.entities.items, 0..) |e, i| {
         if (!e.alive) continue;
-        const target: u32 = if (e.mine_state == .mining and !e.mine_waiting) (e.moon orelse 0) else e.extracting;
+        const target: u32 = if (e.mine_state == .mining and !e.mine_waiting) (e.moon orelse 0) else if (m.world.mending(&e)) |g| g else e.extracting;
         if (target == 0) continue;
         if (!drawMineBeam(m, view_proj, i, target - 1)) {
             state.renderer.drawLines(&state.mining_beam, math.mul(view_proj, segment(entityPosition(m, i), entityPosition(m, target - 1))));

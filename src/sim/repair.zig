@@ -58,6 +58,25 @@ pub fn orderMend(self: *World, id: u32, target_id: u32) void {
     e.duty_target = target_id;
 }
 
+/// Whether repair ship `e` can work on `g` (RepairShip::CanRepair
+/// 0x4b92c0): another craft, its own team's or an ally's, that needs it.
+pub fn canMend(self: *const World, e: *const Entity, g: *const Entity) bool {
+    const t = e.object_type orelse return false;
+    return t.repair_rate > 0 and e.alive and e.complete() and e.id != g.id and needsRepair(g) and friends(self, e.team, g.team);
+}
+
+/// Whether `e` is repairing its target now: within its repair beam's
+/// range between the hulls (RepairShipProcess::mRepairing 0x43f8a6).
+/// The target's id, else null.
+pub fn mending(self: *const World, e: *const Entity) ?u32 {
+    if (e.duty != .mend) return null;
+    const g = self.getConst(e.duty_target) orelse return null;
+    if (!canMend(self, e, g)) return null;
+    const beam: f32 = if (e.object_type.?.mine_beam) |mb| mb.range else 0;
+    const gap = distance(e.position, g.position) - radiusOf(e) - radiusOf(g);
+    return if (gap <= @max(beam, repair_reach)) g.id else null;
+}
+
 pub fn friends(self: *const World, a: i32, b: i32) bool {
     if (a == b) return true;
     if (a <= 0 or b <= 0 or a >= economy.max_teams or b >= economy.max_teams) return false;
@@ -101,9 +120,8 @@ pub fn needsRepair(e: *const Entity) bool {
 /// One tick of dry-dock repair at `factor` times the dock rates; crew
 /// comes from the team. True when nothing is left to repair.
 pub fn dryDock(self: *World, e: *Entity, factor: f32) bool {
-    const t = e.object_type orelse return true;
-    e.health = @min(e.health + dry_dock_hull * factor * dt, t.max_health);
-    for (&e.systems, t.subsystems) |*s, max| s.* = @min(s.* + dry_dock_systems * factor * dt, max);
+    if (e.object_type == null) return true;
+    patchUp(e, factor);
     var crew_left = false;
     if (self.teamResources(e.team)) |team| {
         const take = @min(dry_dock_crew * factor * dt, team.crew, @max(maxCrew(e) - e.crew, 0));
@@ -112,6 +130,13 @@ pub fn dryDock(self: *World, e: *Entity, factor: f32) bool {
         crew_left = e.crew < maxCrew(e) and team.crew > 0;
     }
     return !needsRepair(e) and !crew_left;
+}
+
+/// Hull and subsystems at `factor` times the dock rates.
+fn patchUp(e: *Entity, factor: f32) void {
+    const t = e.object_type orelse return;
+    e.health = @min(e.health + dry_dock_hull * factor * dt, t.max_health);
+    for (&e.systems, t.subsystems) |*s, max| s.* = @min(s.* + dry_dock_systems * factor * dt, max);
 }
 
 pub fn repairDock(self: *const World, f: *const Entity) RepairDock {
@@ -393,6 +418,10 @@ pub fn updateRepair(self: *World, e: *Entity) void {
     }
 }
 
+/// RepairShipProcess::mRepairing (0x43f710): closes in to 50 between the
+/// hulls, repairing from its beam's range on. RepairShip::Simulate
+/// (0x4b9430) calls DryDockRepairShip with a crew rate of 0: a repair
+/// ship brings no crew.
 pub fn updateMend(self: *World, e: *Entity) void {
     const t = e.object_type orelse return;
     const g = self.get(e.duty_target) orelse {
@@ -402,6 +431,15 @@ pub fn updateMend(self: *World, e: *Entity) void {
     if (!g.alive or !needsRepair(g) or !self.friends(e.team, g.team)) {
         e.duty = .none;
         return;
+    }
+    if (mending(self, e) != null) {
+        patchUp(g, t.repair_rate);
+        if (!needsRepair(g)) {
+            e.duty = .none;
+            if (e.goal != null and e.self_goal) self.clearGoal(e);
+            e.speed = 0;
+            return;
+        }
     }
     const reach = repair_reach + radiusOf(e) + radiusOf(g);
     if (distance(e.position, g.position) > reach) {
@@ -415,7 +453,6 @@ pub fn updateMend(self: *World, e: *Entity) void {
         self.clearGoal(e);
         e.speed = 0;
     }
-    if (self.dryDock(g, t.repair_rate)) e.duty = .none;
 }
 
 /// Idle repair ships look for allies in sensor range that need repair;
