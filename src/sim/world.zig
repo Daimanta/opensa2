@@ -842,6 +842,10 @@ pub const Entity = struct {
     /// this tick, else 0. Craft::StartTransport (0x4c7a90) puts its
     /// race's transportSprite on both ends until StopTransport.
     transporting: u32 = 0,
+    /// Teams (bits) boarding this ship right now: their ships hold their
+    /// fire on it (Craft +0x100, set by Craft::StartTransport 0x4c7a90).
+    /// Worked out every tick by `markBoarded`.
+    boarded_by: u16 = 0,
     /// Seconds to the next boarding party of a capture.
     capture_timer: f32 = 0,
     /// Seconds until each weapon mount may fire again.
@@ -1621,6 +1625,7 @@ pub const World = struct {
         }
         self.spawned.clearRetainingCapacity();
         self.updateCeaseFire();
+        self.markBoarded();
         for (self.entities.items) |*e| {
             if (e.alive and e.complete() and e.canFire() and !e.beaming and e.exit_from == 0) {
                 if (!self.cease_fire_over) e.attack = null;
@@ -1852,6 +1857,7 @@ pub const World = struct {
     pub const attackCaptures = combat_mod.attackCaptures;
     pub const orderCapture = combat_mod.orderCapture;
     pub const updateCapture = combat_mod.updateCapture;
+    pub const markBoarded = combat_mod.markBoarded;
     pub const recordStationAttack = combat_mod.recordStationAttack;
     pub const damageSystem = combat_mod.damageSystem;
     pub const Reach = combat_mod.Reach;
@@ -3930,6 +3936,51 @@ test "assault ships board on their own only with special weapon autonomy" {
         if (c.taken) {
             try testing.expect(w.get(a).?.attack == null);
             if (c.crew == 100) try testing.expect(w.get(foe).?.crew > 20);
+        }
+    }
+}
+
+test "a team's ships hold their fire on a ship it is boarding" {
+    const gun = [_]types.Weapon{.{ .odf = "w", .range = 400, .shot_delay = 0.5, .hit_chance = 1, .ordnance = .{ .damage = 0.01, .speed = 1e6 } }};
+    const assault: ObjectType = .{ .odf = "assault", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 1000, .costs = .{ .crew = 1000 }, .assault = true };
+    const cruiser: ObjectType = .{ .odf = "cruiser", .kind = .ship, .race = "federation", .max_health = 100, .weapons = &gun, .range_scan = 900 };
+    const prey: ObjectType = .{ .odf = "prey", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 5000, .costs = .{ .crew = 5000 }, .attack_power = 1 };
+    const Case = struct { boarding: bool = true, team: i32 = 1, ordered: bool = false, other: bool = false, hits: bool, hits_other: bool = false };
+    for ([_]Case{
+        .{ .boarding = false, .hits = true },
+        // Whoever picks its own target holds its fire, or takes another.
+        .{ .hits = false },
+        .{ .other = true, .hits = false, .hits_other = true },
+        // Ordered, it holds its fire all the same.
+        .{ .ordered = true, .hits = false },
+        .{ .ordered = true, .other = true, .hits = false },
+        // Allies are not held back.
+        .{ .team = 3, .hits = true },
+    }) |c| {
+        var w = World.init(testing.allocator, 5);
+        defer w.deinit();
+        w.allied[1][3] = true;
+        w.allied[3][1] = true;
+        const a = try w.spawn(makeEntity(&assault, 1, .{ 0, 0, 0 }, 0, "a"));
+        const foe = try w.spawn(makeEntity(&prey, 2, .{ 0, 0, 200 }, 0, "e"));
+        w.get(foe).?.shields = 0;
+        w.get(foe).?.shield_wait = 1000;
+        const other = if (c.other) try w.spawn(makeEntity(&prey, 2, .{ 200, 0, 200 }, 0, "o")) else 0;
+        if (c.boarding) w.orderCapture(a, foe);
+        w.step();
+        w.step();
+        try testing.expectEqual(c.boarding, w.get(foe).?.boarded_by == 1 << 1);
+        const g = try w.spawn(makeEntity(&cruiser, c.team, .{ 100, 0, 0 }, 0, "g"));
+        if (c.ordered) w.orderAttack(g, foe);
+        for (0..5 * tick_rate) |_| w.step();
+        try testing.expectEqual(c.hits, w.get(foe).?.health < 100);
+        if (c.other) try testing.expectEqual(c.hits_other, w.get(other).?.shields < 100 or w.get(other).?.health < 100);
+        if (c.ordered) {
+            // Kept, and fired at again once the boarding is over.
+            try testing.expectEqual(foe, w.get(g).?.attack.?);
+            w.stop(a);
+            for (0..5 * tick_rate) |_| w.step();
+            try testing.expect(w.get(foe).?.health < 100);
         }
     }
 }

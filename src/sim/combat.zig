@@ -143,6 +143,27 @@ pub fn updateCapture(self: *World, e: *Entity) void {
     e.speed = 0;
 }
 
+/// Marks the ships being boarded (Craft::TransporterPreSimulate
+/// 0x4c7cf0), for the boarders' own team only: not for its allies.
+pub fn markBoarded(self: *World) void {
+    for (self.entities.items) |*e| e.boarded_by = 0;
+    for (self.entities.items) |*e| {
+        if (!e.alive or e.transporting == 0) continue;
+        const team = ownerTeam(e);
+        if (team < 0 or team >= economy.max_teams) continue;
+        const t = self.get(e.transporting) orelse continue;
+        // With its shields back up the transport is off
+        // (TransporterSimulate 0x4c7ea5).
+        if (!t.alive or t.shields >= 0.01 or self.friends(team, ownerTeam(t))) continue;
+        t.boarded_by |= @as(u16, 1) << @intCast(team);
+    }
+}
+
+/// Whether `e`'s team is boarding `t`.
+pub fn boarding(e: *const Entity, t: *const Entity) bool {
+    return e.team >= 0 and e.team < economy.max_teams and t.boarded_by & (@as(u16, 1) << @intCast(e.team)) != 0;
+}
+
 pub fn recordStationAttack(self: *World, by: i32, t: *const Entity) void {
     const ot = t.object_type orelse return;
     if (!types.isStation(ot.kind) or t.team == by) return;
@@ -221,8 +242,11 @@ fn chooseTarget(self: *World, e: *Entity) void {
             // on crewing it.)
             if (e.beaming and t.team == e.team) return;
             e.attack = null;
-        } else if (e.attack_ordered) {
+        } else if (e.attack_ordered or e.beaming) {
             return;
+        } else if (!e.capture and boarding(e, t)) {
+            // Only a capture may keep a ship its team is boarding (the
+            // `true` for ChooseAValidTarget at 0x437bb6): others pick again.
         } else if (reach != null and self.teamSees(e, t) and edgeDistance(e, reach.?.centre, t) <= reach.?.radius) {
             // On red alert a free ship follows the best target
             // (ChooseAValidTarget 0x43a859), assessed every 2 s
@@ -305,12 +329,18 @@ pub fn targetScore(t: *const Entity) f32 {
 
 /// The hostile target worth most that the team sees within `r`; of equal
 /// ones the nearest (the original: the first in its map squares).
+/// Ships its team is boarding are left out (Assess 0x42e281).
 pub fn bestTarget(self: *World, e: *const Entity, r: Reach) ?u32 {
+    return bestTargetOf(self, e, r, false);
+}
+
+fn bestTargetOf(self: *World, e: *const Entity, r: Reach, boarded_too: bool) ?u32 {
     var best: ?u32 = null;
     var best_score: f32 = -1;
     var best_d: f32 = std.math.floatMax(f32);
     for (self.entities.items) |*o| {
         if (!o.targetable() or !self.hostile(e, o) or !mayAttack(e, o) or !self.teamSees(e, o)) continue;
+        if (!boarded_too and boarding(e, o)) continue;
         if (edgeDistance(e, r.centre, o) > r.radius) continue;
         const score = targetScore(o);
         const d = distance(e.position, o.position);
@@ -413,6 +443,18 @@ pub fn specialAvailable(self: *const World, e: *const Entity, sp: anytype) bool 
     return self.techAllows(e.team, sp.odf);
 }
 
+/// Whether the special goes at the ship's target when used on its own.
+fn aimsAtTarget(sp: types.Special) bool {
+    return switch (sp.kind) {
+        .damage, .hold, .black_hole, .temporal, .ion_storm, .shield_disruptor => true,
+        .effect => switch (sp.fx.effect) {
+            .toggle, .invincible, .hyper, .repair, .add_shields, .add_energy, .separate, .fuse, .teleport, .mass_teleport => false,
+            else => true,
+        },
+        else => false,
+    };
+}
+
 pub fn autoSpecials(self: *World, e: *Entity) void {
     if (e.special_autonomy == .none or !e.complete()) return;
     var buf: [max_specials]types.Special = undefined;
@@ -423,6 +465,20 @@ pub fn autoSpecials(self: *World, e: *Entity) void {
     for (list, 0..) |sp, i| {
         if (e.special_cooldowns[i] > 0 or e.special_energy < sp.cost) continue;
         if (!self.specialAvailable(e, sp)) continue;
+        // AIFireSpecialWeapons (0x4386e0): not at a ship the team is
+        // boarding, but `ignoreValidAsTarget` weapons choose among all.
+        const chosen = e.attack;
+        if (sp.ignore_boarding and !e.attack_ordered and e.alert != .green) {
+            if (bestTargetOf(self, e, .{ .centre = e.position, .radius = sp.range }, true)) |b| {
+                if (boarding(e, self.get(b).?)) e.attack = b;
+            }
+        } else if (chosen) |id| {
+            if (!sp.ignore_boarding and aimsAtTarget(sp) and boarding(e, self.get(id).?)) continue;
+        }
+        const aimed = e.attack;
+        defer if (e.attack == aimed) {
+            e.attack = chosen;
+        };
         switch (sp.kind) {
             .damage, .hold => {
                 const target = e.attack orelse continue;
@@ -673,6 +729,9 @@ pub fn fireWeapons(self: *World, e: *Entity) void {
     // An ordered target out of sight: at the best enemy in range
     // instead, if any.
     if (!self.mayFireAt(e, t)) t = self.get(self.bestTarget(e, .{ .centre = e.position, .radius = e.maxRange() }) orelse return).?;
+    // Fire_At_Regular (0x43af75): never at a ship the team is boarding,
+    // ordered or not.
+    if (boarding(e, t)) return;
     // Weapon::mAbleToHit (0x66f8c0): in range when within the weapon's
     // range plus both bounding radii.
     const d = distance(e.position, t.position) - radiusOf(e) - radiusOf(t);

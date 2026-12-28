@@ -227,6 +227,15 @@ opensa2 takes the order from any distance and flies the ship in.
   idle craft on red alert with a target, or one going to help, an attack
   order. Without an ordered target `TransportAttack` boards the current
   one, on medium autonomy only with more than half its crew (0x437edc).
+- **Other attackers.** While a transport to an enemy runs, the target
+  carries the bit of the boarders' team (not its allies') in Craft +0x100
+  (StartTransport 0x4c7adf, TransporterPreSimulate 0x4c7d32; StopTransport
+  clears it). `Fire_At_Regular` (0x43af75) does not fire at such a target,
+  ordered or not. `Assess` (0x42e281) leaves it out of the best targets
+  and `Valid_Target` (0x43a389) refuses it except for a capture (command
+  9, 0x437bb6), so ships on their own take another. Special weapons used
+  on their own skip it (0x438809) unless they have
+  `ignoreValidAsTarget = 1`: holding beams, commandos, tech assimilation.
 - `AITransporter` (0x438260) could let a computer player's other crafts
   board an enemy below a quarter of its crew, but its switch (AI_Team
   +0xc) is 0 from the constructor on and nothing sets it. Its other half

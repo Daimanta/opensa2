@@ -536,6 +536,9 @@ pub const Special = struct {
     /// Seconds before it can be used again (`shotDelay`, at least 1).
     cooldown: f32 = 1,
     need_target: bool = false,
+    /// `ignoreValidAsTarget`: used on its own even at a ship the team is
+    /// boarding (holding beams, commandos, tech assimilation).
+    ignore_boarding: bool = false,
     /// Aimed at a point in space (`targetLocation`); a target object
     /// stands for its position.
     target_location: bool = false,
@@ -1454,6 +1457,7 @@ fn loadSpecial(gpa: Allocator, db: *odf.Database, name: []const u8) !?Special {
         .cooldown = @max(obj.getFloat("shotDelay") orelse 1, 1),
         .need_target = obj.getBool("needTarget") orelse false,
         .target_location = obj.getBool("targetLocation") orelse false,
+        .ignore_boarding = obj.getBool("ignoreValidAsTarget") orelse false,
     };
     if (obj.getString("ordName")) |ord_name| {
         if (db.resolve(gpa, ord_name)) |ord_const| {
