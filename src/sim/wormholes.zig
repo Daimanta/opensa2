@@ -89,6 +89,15 @@ pub fn moveAfterWormhole(self: *World, id: u32, target: [3]f32) bool {
     return true;
 }
 
+/// A mouth shrinks away over its AnimationTime and is then gone
+/// (Wormhole +0x1bd). It leads nowhere from now on.
+fn collapse(w: *Entity) void {
+    w.wormhole_partner = 0;
+    if (w.wormhole_state == .collapsing) return;
+    w.wormhole_state = .collapsing;
+    w.wormhole_timer = if (w.object_type) |t| t.wormhole_time else 2;
+}
+
 /// Starts opening a mouth that is not open yet, and keeps it open.
 fn openMouth(w: *Entity) void {
     w.wormhole_idle = 0;
@@ -222,6 +231,18 @@ pub fn updateWormholeTrip(self: *World, e: *Entity) void {
         e.stretch = 1;
         return;
     };
+    // It collapsed under the ship: out where it was, if still inside.
+    if (!w.alive or w.wormhole_state == .collapsing) {
+        if (e.dock_stage == stuffed_stage) {
+            e.position = w.position;
+            e.force_onto_map = true;
+        }
+        self.clearGoal(e);
+        e.duty = .none;
+        e.dock_stage = 0;
+        e.stretch = 1;
+        return;
+    }
     const exit = if (e.dock_stage >= stuffed_stage) w else self.get(w.wormhole_partner) orelse {
         e.duty = .none;
         e.dock_stage = 0;
@@ -304,11 +325,20 @@ pub fn updateWormholeTrip(self: *World, e: *Entity) void {
 
 /// Opening and closing: a mouth opens over its AnimationTime when a
 /// ship waits at it and closes again after that long with no one
-/// waiting.
+/// waiting. One kept up by a station collapses with its partner once the
+/// station is gone (Wormhole::Simulate 0x4a6f20): fed06's eastern portal
+/// goes so when the intro ends.
 pub fn updateWormholes(self: *World) void {
     for (self.entities.items) |*w| {
         if (!w.alive or !isWormhole(w)) continue;
         const t = w.object_type.?;
+        if (w.wormhole_station != 0 and w.wormhole_state != .collapsing) {
+            const up = if (self.getConst(w.wormhole_station)) |s| s.alive else false;
+            if (!up) {
+                if (self.get(w.wormhole_partner)) |p| collapse(p);
+                collapse(w);
+            }
+        }
         w.wormhole_idle += dt;
         switch (w.wormhole_state) {
             .closed => {},
@@ -323,6 +353,10 @@ pub fn updateWormholes(self: *World) void {
             .closing => {
                 w.wormhole_timer -= dt;
                 if (w.wormhole_timer <= 0) w.wormhole_state = .closed;
+            },
+            .collapsing => {
+                w.wormhole_timer -= dt;
+                if (w.wormhole_timer <= 0) w.alive = false;
             },
         }
     }

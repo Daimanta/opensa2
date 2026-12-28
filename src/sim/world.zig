@@ -610,13 +610,16 @@ pub const Entity = struct {
     /// Wormholes: the partner's entity id (0: none), the state of the
     /// mouth and seconds left in an opening or closing.
     wormhole_partner: u32 = 0,
-    wormhole_state: enum(u8) { closed, opening, open, closing } = .closed,
+    wormhole_state: enum(u8) { closed, opening, open, closing, collapsing } = .closed,
     wormhole_timer: f32 = 0,
     /// Wormholes: seconds since a ship last waited at it.
     wormhole_idle: f32 = 0,
     /// Wormholes: only this team's crafts may go through (Wormhole +0x19c,
     /// the scripts' SetWormholeTeam; -1: anyone).
     wormhole_team: i32 = -1,
+    /// Wormholes: the station that keeps it up (Wormhole +0x1b4; 0: none).
+    /// Once that is gone, it and its partner collapse.
+    wormhole_station: u32 = 0,
     /// Wormholes: craft that go through are removed instead of coming out
     /// (SetWormholeDeleteOnTransport, Wormhole +0x1bc).
     wormhole_delete: bool = false,
@@ -2272,10 +2275,15 @@ pub fn loadMap(world: *World, table: *types.Table, map: *const bzn.Bzn) !void {
         _ = try world.spawn(e);
     }
     // Wormholes name their partner by its saved handle (the first value of
-    // their class data).
+    // their class data) and the station that keeps them up by its object
+    // number (the second: Wormhole::Load 0x4a6570, +0x1b4).
     for (map.objects, 0..) |o, i| {
         const t = try table.get(o.odf);
         if (t.kind != .wormhole or o.payload.len == 0) continue;
+        if (o.payload.len > 1) if (o.payload[1].asU32()) |station| if (station != 0) for (map.objects, 0..) |p, j| if (p.sequence == station and j != i) {
+            if (world.get(first + @as(u32, @intCast(i)))) |w| w.wormhole_station = first + @as(u32, @intCast(j));
+            break;
+        };
         const partner = o.payload[0].asU32() orelse continue;
         for (map.objects, 0..) |p, j| if (p.handle == partner and j != i) {
             world.linkWormholes(first + @as(u32, @intCast(i)), first + @as(u32, @intCast(j)));
@@ -4409,6 +4417,32 @@ test "wormholes: stuffed ships come out of that mouth one at a time" {
     try testing.expect(second_out.? > first_out.?);
     try testing.expectEqual(Duty.none, w.get(ids[1]).?.duty);
     try testing.expect(World.distance(w.get(ids[1]).?.position, .{ 1000, 0, 0 }) < 100);
+}
+
+test "wormholes: one kept up by a station collapses with it, its partner too" {
+    const hole: ObjectType = .{ .odf = "worm", .kind = .wormhole, .radius = 50, .wormhole_time = 1 };
+    const ship: ObjectType = .{ .odf = "s", .kind = .ship, .max_health = 100, .radius = 10, .movement = .{ .max_speed = 100, .accel = 2, .turn_rate = 3 } };
+    var w = World.init(testing.allocator, 2);
+    defer w.deinit();
+    const in = try w.spawn(makeEntity(&hole, 0, .{ 0, 0, 0 }, 0, "in"));
+    const out = try w.spawn(makeEntity(&hole, 0, .{ 9000, 0, 0 }, 0, "out"));
+    const station = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, 3000 }, 0, "station"));
+    const s = try w.spawn(makeEntity(&ship, 1, .{ 0, 0, -2000 }, 0, "s"));
+    w.linkWormholes(in, out);
+    w.get(in).?.wormhole_station = station;
+    w.orderWormhole(s, in);
+    w.step();
+    try testing.expectEqual(Duty.wormhole, w.get(s).?.duty);
+    w.get(station).?.alive = false;
+    w.step();
+    w.step();
+    // It takes no more ships at once, and is gone when it has shrunk.
+    try testing.expectEqual(Duty.none, w.get(s).?.duty);
+    w.orderWormhole(s, in);
+    try testing.expectEqual(Duty.none, w.get(s).?.duty);
+    try testing.expect(w.get(in).?.alive and w.get(out).?.alive);
+    for (0..2 * tick_rate) |_| w.step();
+    try testing.expect(!w.get(in).?.alive and !w.get(out).?.alive);
 }
 
 test "wormholes: a ship waits for the mouth to open and comes out at the partner" {

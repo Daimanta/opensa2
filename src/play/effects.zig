@@ -1104,6 +1104,12 @@ pub fn motionShape(m: *const MapState, idx: usize) ?MotionShape {
         out.scale = @min(out.scale, m.world.landingScale(e));
         any = true;
     }
+    // A collapsing wormhole shrinks to nothing.
+    if (e.wormhole_state == .collapsing) {
+        const time = if (e.object_type) |t| t.wormhole_time else 2;
+        out.scale = @min(out.scale, std.math.clamp(e.wormhole_timer / @max(time, 0.1), 0.01, 1));
+        any = true;
+    }
     // Through a wormhole (SetScaleEffect): longer by the stretch,
     // narrower by its inverse.
     if (e.stretch != 1 and e.stretch > 0) {

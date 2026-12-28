@@ -108,7 +108,11 @@ and patrol.
   puts a ship straight inside: it is moved off the map (-10000, -10000),
   both mouths open, and it comes out of that same mouth, straight ahead
   (`mSimulateOpenWormhole` 0x4a7440: one ship at a time, in order, while
-  nothing goes through either mouth). fed06's reinforcements arrive so. A ship ordered onto a linked wormhole flies to its
+  nothing goes through either mouth). fed06's reinforcements arrive so.
+  A wormhole can belong to a station (its second saved value, +0x1b4, by
+  object number): once that is gone, it and its partner shrink away and
+  are deleted (`Simulate` 0x4a6f20). fed06's eastern portal goes this way
+  when the intro removes `objectTranswarpPortalAlpha`. A ship ordered onto a linked wormhole flies to its
   mouth and waits; the mouth opens over `AnimationTime` (2 s), the ship
   comes out beyond the partner's radius, and the mouth closes again after
   `AnimationTime` with no ship waiting (the closing delay is a guess). The
