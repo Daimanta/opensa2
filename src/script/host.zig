@@ -651,7 +651,7 @@ pub const State = struct {
             for (w.entities.items) |*e| {
                 if (!e.alive or e.team <= 0 or e.team >= n) continue;
                 const t = e.object_type orelse continue;
-                if (t.kind == .ship or sim_types.isStation(t.kind)) strength[@intCast(e.team)] += t.max_health;
+                if (t.kind == .ship or sim_types.isStation(t.kind)) strength[@intCast(e.team)] += e.maxHull();
             }
             for (1..n) |t| if (self.teamGlobal("strength_team_", t)) |v| self.engine.setFloat(v, strength[t]);
         }

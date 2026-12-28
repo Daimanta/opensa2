@@ -112,7 +112,7 @@ pub fn nearestFacility(self: *World, e: *const Entity) ?*Entity {
 pub fn needsRepair(e: *const Entity) bool {
     const t = e.object_type orelse return false;
     if (!t.can_repair or !e.alive or !e.complete()) return false;
-    if (e.health < t.max_health) return true;
+    if (e.health < e.maxHull()) return true;
     for (e.systems, t.subsystems) |s, max| if (s < max) return true;
     return false;
 }
@@ -135,7 +135,7 @@ pub fn dryDock(self: *World, e: *Entity, factor: f32) bool {
 /// Hull and subsystems at `factor` times the dock rates.
 fn patchUp(e: *Entity, factor: f32) void {
     const t = e.object_type orelse return;
-    e.health = @min(e.health + dry_dock_hull * factor * dt, t.max_health);
+    e.health = @min(e.health + dry_dock_hull * factor * dt, e.maxHull());
     for (&e.systems, t.subsystems) |*s, max| s.* = @min(s.* + dry_dock_systems * factor * dt, max);
 }
 
@@ -481,7 +481,7 @@ pub fn updateRepairWork(self: *World, e: *Entity) void {
         return;
     }
     if (e.team < 0 or e.team >= economy.max_teams or self.ai[@intCast(e.team)] == null) return;
-    if (!e.movement.canMove() or !t.can_repair or t.max_health <= 0) return;
+    if (!e.movement.canMove() or !t.can_repair or e.maxHull() <= 0) return;
     // The game asks only from Stop and Attack: a ship carrying out a move
     // order (a script's Goto, say) keeps going.
     if (e.goal != null and !e.self_goal) return;

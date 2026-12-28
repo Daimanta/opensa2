@@ -696,7 +696,10 @@ pub const Game = struct {
             return 0;
         }
         if (eql(u8, name, "SetRealTeam")) {
-            if (self.entity(h)) |e| e.team = @bitCast(args[1]);
+            if (self.entity(h)) |e| {
+                e.team = @bitCast(args[1]);
+                sim.World.classShields(e);
+            }
             return 0;
         }
         if (eql(u8, name, "GetPerceivedTeam")) return @bitCast(if (self.entity(h)) |e| self.perceivedTeam(e) else 0);
@@ -1073,6 +1076,7 @@ pub const Game = struct {
                     e.colonized_by = 0;
                     e.population = 0;
                     e.team = 0;
+                    sim.World.classShields(e);
                 } else e.alive = false;
             }
             return 0;
@@ -1476,20 +1480,20 @@ pub const Game = struct {
         if (eql(u8, name, "GetFirstCraft")) return self.crafts(0);
         if (eql(u8, name, "GetNextCraft")) return self.crafts(self.craft_cursor);
         if (eql(u8, name, "GetCurrentHealth")) return @bitCast(if (self.entity(h)) |e| e.health else 0);
-        if (eql(u8, name, "GetMaxHealth")) return @bitCast(if (self.entity(h)) |e| (if (e.object_type) |t| t.max_health else 0) else 0);
+        if (eql(u8, name, "GetMaxHealth")) return @bitCast(if (self.entity(h)) |e| e.maxHull() else 0);
         if (eql(u8, name, "SetCurrentHealth")) {
             if (self.entity(h)) |e| {
-                const max = if (e.object_type) |t| t.max_health else f1;
+                const max = if (e.object_type != null) e.maxHull() else f1;
                 e.health = @min(f1, max);
                 if (e.health <= 0) w.destroy(e);
             }
             return 0;
         }
         if (eql(u8, name, "SetShieldPercent")) {
-            // Shields are shown normalised to 100 (maxHealth points).
-            if (self.entity(h)) |e| if (e.object_type) |t| {
-                e.shields = t.max_health * std.math.clamp(f1, 0, 100) / 100;
-            };
+            // Of the craft's own maximum (0x455ed3).
+            if (self.entity(h)) |e| {
+                e.shields = w.maxShields(e) * std.math.clamp(f1, 0, 100) / 100;
+            }
             return 0;
         }
         if (eql(u8, name, "ExplodeNow")) {

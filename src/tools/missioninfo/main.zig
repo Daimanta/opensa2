@@ -352,7 +352,7 @@ fn runAction(world: *armada.sim.World, table: *armada.sim.types.Table, cmd: []co
     if (eql(u8, verb, "where")) {
         const e = world.get(unit) orelse return error.NoSuchUnit;
         std.debug.print("    {d} at {d:.0} {d:.0} {d:.0}, heading {d:.2}, speed {d:.1}{s}\n", .{ unit, e.position[0], e.position[1], e.position[2], e.heading, e.speed, if (e.target != null) ", moving" else "" });
-        std.debug.print("      alive {}, hidden {}, hull {d:.0}, crew {d:.1}, team {d}\n", .{ e.alive, e.hidden, e.health, e.crew, e.team });
+        std.debug.print("      alive {}, hidden {}, hull {d:.0} of {d:.0}, crew {d:.1}, team {d}\n", .{ e.alive, e.hidden, e.health, e.maxHull(), e.crew, e.team });
         if (e.cloaked) std.debug.print("      cloaked, detected by teams 0b{b}, seen by team 1: {}\n", .{ e.detected, e.seenBy(1) });
         if (e.goal) |g| std.debug.print("      goal {d:.0} {d:.0} {d:.0}, duty {s}\n", .{ g[0], g[1], g[2], @tagName(e.duty) });
         if (e.target) |t| std.debug.print("      target {d:.0} {d:.0} {d:.0}\n", .{ t[0], t[1], t[2] });

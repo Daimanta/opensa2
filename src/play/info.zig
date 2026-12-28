@@ -53,8 +53,8 @@ pub fn drawInfoBar(m: *const MapState, hd: *render.hud.Hud, u: *const render.ui.
     // Shown value and percent healthy (UpdatePercentHealthy of HullText,
     // ShieldText, CrewNumText, EnergyText).
     const items = [_]struct { []const u8, []const u8, ?f32, f32 }{
-        .{ "hull", "icon_hull", pct(e.health, t.max_health), pct(e.health, t.max_health) },
-        .{ "shields", "icon_shields", if (t.max_health > 0) pct(e.shields, m.world.maxShields(e)) else null, pct(e.shields, m.world.maxShields(e)) },
+        .{ "hull", "icon_hull", pct(e.health, e.maxHull()), pct(e.health, e.maxHull()) },
+        .{ "shields", "icon_shields", if (e.maxHull() > 0) pct(e.shields, m.world.maxShields(e)) else null, pct(e.shields, m.world.maxShields(e)) },
         .{ "crew_amt", "icon_crew_amt", if (hasCrew(t)) e.crew else null, pct(e.crew, sim.World.maxCrew(e)) },
         // EnergyText (GetInformation 0x4edab0): the special energy as a
         // whole percent of the most (UpdatePercentHealthy 0x4eda70).
@@ -184,8 +184,8 @@ pub fn drawInfoSingle(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim
     // own, shorter displays (ShipDisplay::DisplaySingleObject 0x4f3770).
     if (drawInfoSpecial(hd, u, e, t, panel)) return;
     const green = [4]f32{ 0.3, 1, 0.35, 1 };
-    if (hd.rect(k.wire)) |r| wireframe(hd, u, e, t, offset(panel, r));
-    const hull = if (t.max_health > 0) e.health / t.max_health else 0;
+    if (hd.rect(k.wire)) |r| wireframe(hd, u, e, offset(panel, r));
+    const hull = if (e.maxHull() > 0) e.health / e.maxHull() else 0;
     if (hd.rect(k.shield)) |r| bar(hd, u, offset(panel, r), hull, hullColor(hull));
     // Layout order: sensors, shield generator, weapons, engines, life support.
     for (0..info_systems.len) |i| drawInfoSystem(hd, u, e, t, panel, k, i);
@@ -281,7 +281,7 @@ pub fn drawInfoSpecial(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const si
     const resource = !planet and t.resource != null and !t.movement.canMove();
     const building = !planet and !e.complete() and !t.movement.canMove();
     if (!planet and !resource and !building) return false;
-    if (hd.rect(k.wire)) |r| wireframe(hd, u, e, t, offset(panel, r));
+    if (hd.rect(k.wire)) |r| wireframe(hd, u, e, offset(panel, r));
     if (hd.rect(k.class)) |r| hd.text(u, 24, panel.x + r.x, panel.y + r.y - 2, magenta, if (t.unit_name.len > 0) t.unit_name else e.odf);
     if (building) {
         if (hd.rect("infoSingleConstructionArea")) |r| constructionBar(hd, u, offset(panel, .{ .x = r.x, .y = r.y + 4, .w = r.w, .h = 12 }), e.construction);
@@ -476,15 +476,15 @@ pub fn drawInfoMulti(hd: *render.hud.Hud, u: *const render.ui.Ui, m: *const MapS
     for (m.selection.items, 0..) |pi, i| {
         if (i >= 16) break;
         const e = &m.world.entities.items[m.placed.items[pi].entity];
-        const t = e.object_type orelse continue;
+        if (e.object_type == null) continue;
         var kb: [32]u8 = undefined;
         if (hd.rect(std.fmt.bufPrint(&kb, "infoMultiShipIcon_{d}", .{i}) catch continue)) |r| {
             const at = offset(panel, r);
-            wireframe(hd, u, e, t, at);
+            wireframe(hd, u, e, at);
             const p0 = u.pinned(at.x + at.w / 2, at.y + at.h / 2).toWindow(at.x, at.y);
             addButton(.{ .x = p0[0], .y = p0[1], .w = at.w * u.scale, .h = at.h * u.scale, .action = .{ .portrait = e.id } });
         }
-        const hull = if (t.max_health > 0) e.health / t.max_health else 0;
+        const hull = if (e.maxHull() > 0) e.health / e.maxHull() else 0;
         if (hd.rect(std.fmt.bufPrint(&kb, "infoMultiShipShield_{d}", .{i}) catch continue)) |r| bar(hd, u, offset(panel, r), hull, hullColor(hull));
     }
 }

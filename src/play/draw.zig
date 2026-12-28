@@ -505,8 +505,8 @@ pub fn drawPost(at: math.Vec3, view_proj: math.Mat4) void {
 
 /// The unit's wireframe: five layers (`<odf>w1` .. `w5`) drawn on top of
 /// each other, tinted when the hull is damaged.
-pub fn wireframe(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim.Entity, t: *const sim.types.ObjectType, dst: render.ui.Rect) void {
-    const frac = if (t.max_health > 0) e.health / t.max_health else 1;
+pub fn wireframe(hd: *render.hud.Hud, u: *const render.ui.Ui, e: *const sim.Entity, dst: render.ui.Rect) void {
+    const frac = if (e.maxHull() > 0) e.health / e.maxHull() else 1;
     const tint: [4]f32 = if (frac > 0.5) .{ 1, 1, 1, 1 } else if (frac > 0.25) .{ 1, 0.9, 0.4, 1 } else .{ 1, 0.45, 0.4, 1 };
     var buf: [96]u8 = undefined;
     var low: [96]u8 = undefined;

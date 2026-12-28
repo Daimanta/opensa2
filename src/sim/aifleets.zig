@@ -229,7 +229,7 @@ pub fn strength(w: *World, f: *const Fleet, team: i32) f32 {
     var sum: f32 = 0;
     for (f.ships.items) |id| if (alive(w, id, team)) |e| {
         const t = e.object_type orelse continue;
-        sum += t.attack_power * t.max_health;
+        sum += t.attack_power * e.maxHull();
     };
     return sum;
 }

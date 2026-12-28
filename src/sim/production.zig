@@ -708,6 +708,7 @@ pub fn updateUpgrades(self: *World) void {
         if (!e.alive or e.team < 0 or e.team >= economy.max_teams) continue;
         const ti: usize = @intCast(e.team);
         if (before[ti].max_shields == self.upgrades[ti].max_shields) continue;
+        classShields(e);
         e.shields = @min(e.shields, self.maxShields(e));
     }
 }
@@ -715,6 +716,14 @@ pub fn updateUpgrades(self: *World) void {
 pub fn teamUpgrades(self: *const World, team: i32) TeamUpgrades {
     if (team < 0 or team >= economy.max_teams) return .{};
     return self.upgrades[@intCast(team)];
+}
+
+/// Team::AddUnit (0x497ea0) and UpdateCraftShields (0x498310): a craft that
+/// joins a team or gets an upgrade has its class's shields from then on, no
+/// longer the map's or a script's. Planets keep their own.
+pub fn classShields(e: *Entity) void {
+    if (e.object_type) |t| if (t.kind == .planet) return;
+    e.max_shields = 0;
 }
 
 /// CraftClass::GetMaxShields: the class's shields x the team's upgrade

@@ -380,6 +380,7 @@ pub fn updateBoarding(self: *World) void {
             // a new craft of the captors'.
             self.log.captured(self.gpa, t.id, self.tick, party.team);
             t.team = party.team;
+            World.classShields(t);
             if (party.race.len > 0) t.race_override = party.race;
             t.crew = survivors;
             t.attack = null;

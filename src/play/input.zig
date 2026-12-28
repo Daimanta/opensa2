@@ -794,7 +794,7 @@ pub fn printSelected(m: *const MapState, placed_index: usize) void {
         }
     }.f;
     sdtx.print("race {s}  shields {d:.0}%  hull {d:.0}%  crew {d:.0}/{d:.0}  (+{d}/s shields)  special {d:.0}  weapons {d}\n", .{
-        if (t.race.len > 0) t.race else "-", pct(e.shields, t.max_health), pct(e.health, t.max_health), e.crew, t.costs.crew, t.shield_rate, t.max_special_energy, t.weapon_count,
+        if (t.race.len > 0) t.race else "-", pct(e.shields, m.world.maxShields(&e)), pct(e.health, e.maxHull()), e.crew, t.costs.crew, t.shield_rate, t.max_special_energy, t.weapon_count,
     });
     if (e.nebula != 0) {
         sdtx.print("in nebula:", .{});
@@ -855,9 +855,7 @@ pub fn printSelected(m: *const MapState, placed_index: usize) void {
     }
     if (e.attack) |id| {
         const a = m.world.entities.items[id - 1];
-        const at = a.object_type;
-        const amax = if (at) |x| x.max_health else 1;
-        sdtx.print("attacking {s} ({s}) {s}  shields {d:.0}%  hull {d:.0}%\n", .{ a.odf, a.label, if (e.attack_ordered) "(ordered)" else "(auto)", pct(a.shields, amax), pct(a.health, amax) });
+        sdtx.print("attacking {s} ({s}) {s}  shields {d:.0}%  hull {d:.0}%\n", .{ a.odf, a.label, if (e.attack_ordered) "(ordered)" else "(auto)", pct(a.shields, m.world.maxShields(&a)), pct(a.health, a.maxHull()) });
     }
 }
 

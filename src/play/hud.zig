@@ -614,8 +614,8 @@ pub fn drawGameHud(m: *MapState, view_proj: math.Mat4, w: f32, h: f32) void {
     for (m.selection.items) |i| {
         const p = &m.placed.items[i];
         const e = &m.world.entities.items[p.entity];
-        const t = e.object_type orelse continue;
-        if (t.max_health <= 0) continue;
+        if (e.object_type == null) continue;
+        if (e.maxHull() <= 0) continue;
         const s = project(view_proj, placedPosition(p), w, h) orelse continue;
         const bw: f32 = 48;
         const y = s.y - 30;

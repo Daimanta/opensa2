@@ -575,7 +575,7 @@ pub fn damaged(e: *const sim.Entity, group: usize) bool {
     const t = e.object_type orelse return false;
     const g: armada.model.DamageGroup = @fromBackingInt(@intCast(group));
     return switch (g) {
-        .general => t.max_health > 0 and e.health < t.max_health * 0.5,
+        .general => e.health < e.maxHull() * 0.5,
         .engines, .life_support, .weapons, .shield_generator, .sensors => blk: {
             const k = group - 1;
             break :blk t.subsystems[k] > 0 and e.systems[k] < t.subsystems[k];
@@ -1667,7 +1667,7 @@ pub fn drawSelection(m: *const MapState, view_proj: math.Mat4) void {
             if (craft) {
                 const team = sim.World.ownerTeam(e);
                 colour = if (team == 1 or m.world.alliedTeams(1, team)) .{ 0.6, 0.6, 0.6 } else if (team <= 0) .{ 0, 0.7, 1 } else .{ 0.7, 0, 1 };
-                const health = if (t) |tt| (if (tt.max_health > 0) std.math.clamp(e.health / tt.max_health, 0, 1) else 1) else 1;
+                const health = if (e.maxHull() > 0) std.math.clamp(e.health / e.maxHull(), 0, 1) else 1;
                 const gop = state.select_phase.getOrPut(state.gpa, e.id) catch null;
                 var phase: f32 = 0;
                 if (gop) |g| {

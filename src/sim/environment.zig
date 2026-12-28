@@ -189,10 +189,10 @@ pub fn nebulaDeathWarning(self: *World, e: *const Entity, t: *const ObjectType, 
     const warn = t.percent_nebula_warn;
     const full = maxCrew(e);
     if (crew_killer and full > 0 and e.crew > 0 and e.crew / full < warn) return self.say(.NebulaDeathImminent, e);
-    if (t.max_health <= 0) return;
+    if (e.maxHull() <= 0) return;
     const full_shields = self.maxShields(e);
     const shields = if (full_shields > 0) e.shields / full_shields else 0;
-    if (shields < warn and e.health / t.max_health < warn) self.say(.NebulaDeathImminent, e);
+    if (shields < warn and e.health / e.maxHull() < warn) self.say(.NebulaDeathImminent, e);
 }
 
 /// Nebula_Map::IsAffectedByDangerousNebulae for a point: inside a

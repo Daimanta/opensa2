@@ -448,6 +448,24 @@ how the box reappears after "we have completed a mission objective".
 opensa2 counts the calls (`Presentation.objectives_calls`) and opens or
 closes the box on each new one; save version 14.
 
+## Craft that start damaged
+
+A map saves each object's hull (GameObject::Load 0x4d2ce0): the fraction
+(+0x158), the current value (recomputed) and the maximum (+0x160). opensa2
+reads both for ships and stations (`mapHull` in world.zig). fed07
+needs it: its Allegheny starts at 1/7 and counts as repaired from 75%
+(`GetCurrentHealthOfAlleghenyRule`). fed04's Enterprise starts at 2/3.
+
+The map's maximum replaces the ODF's, often with a lower value (350 against
+720 for the Allegheny); only the map editor resets it (GameObject::
+RestoreClassAll). `GetMaxHealth` (0x456dcd), repairs and the AI's strength
+sums use it (`Entity.maxHull`). Units built or created later have the ODF's.
+
+Shields start full at that same maximum (Craft::Load 0x4c2834), after
+Team::AddUnit gave the class's. A shield upgrade (Team::UpdateCraftShields
+0x498310) or a new team (AddUnit) sets the class's shields again
+(`World.classShields`); the hull's maximum stays.
+
 ## Losing an object (IsExploding)
 
 `IsExploding(handle)` (ScriptInterfaceImp 0x454bb0) is true once an object

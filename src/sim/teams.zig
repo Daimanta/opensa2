@@ -156,6 +156,7 @@ pub fn giveUnits(self: *World, from: i32, to: i32, ids: []const u32) usize {
         const t = e.object_type orelse continue;
         if (t.kind == .starbase or t.build_items.len > 0) continue;
         e.team = to;
+        World.classShields(e);
         e.attack = null;
         e.attack_ordered = false;
         e.duty = .none;

@@ -168,7 +168,7 @@ pub fn updateFerengiTrade(self: *World, e: *Entity) void {
             if (distance(e.position, ft.home) < ferengi_trader_home_reach) {
                 self.clearGoal(e);
                 e.speed = 0;
-                if (e.object_type) |t| e.health = t.max_health;
+                if (e.object_type != null) e.health = e.maxHull();
                 e.crew = maxCrew(e);
                 ft.amount = 0;
                 ft.leg = .idle;
@@ -292,7 +292,7 @@ pub fn updateSalvage(self: *World, e: *Entity) void {
             s.target = null;
             s.sent_home = false;
             self.clearGoal(e);
-            if (e.object_type) |et| e.health = et.max_health;
+            if (e.object_type != null) e.health = e.maxHull();
             e.crew = maxCrew(e);
             return;
         }
@@ -308,9 +308,9 @@ pub fn updateSalvage(self: *World, e: *Entity) void {
     if (s.target) |tid| {
         const t = self.get(tid);
         var keep = t != null and self.salvageable(t.?, e.id) and t.?.nebula & NebulaFx.hidden == 0;
-        if (e.object_type) |et| if (et.max_health > 0 and e.health < et.max_health * 0.25) {
+        if (e.health < e.maxHull() * 0.25) {
             keep = false;
-        };
+        }
         if (keep) for (self.entities.items) |*o| if (o.alive and o.id != e.id and o.team == 0) if (o.salvage) |os| {
             if (os.target == tid and !os.towing and distance(o.position, t.?.position) < distance(e.position, t.?.position)) keep = false;
         };

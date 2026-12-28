@@ -186,9 +186,9 @@ pub fn devCommand(line: []const u8) void {
         const pct = std.fmt.parseFloat(f32, it.next() orelse "50") catch 50;
         for (m.selection.items) |sel| {
             const e = &m.world.entities.items[m.placed.items[sel].entity];
-            const t = e.object_type orelse continue;
+            if (e.object_type == null) continue;
             e.shields = 0;
-            e.health = @max(e.health - t.max_health * pct / 100, 1);
+            e.health = @max(e.health - e.maxHull() * pct / 100, 1);
         }
         devNote("selection hurt by {d:.0}% (shields down)", .{pct});
     } else {

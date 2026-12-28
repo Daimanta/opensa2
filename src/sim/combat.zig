@@ -460,8 +460,8 @@ pub fn autoSpecials(self: *World, e: *Entity) void {
     var buf: [max_specials]types.Special = undefined;
     const list = self.specialsOf(e, &buf);
     if (list.len == 0) return;
-    const t = e.object_type orelse return;
-    const hurt = t.max_health > 0 and e.health < t.max_health * 0.5;
+    if (e.object_type == null) return;
+    const hurt = e.maxHull() > 0 and e.health < e.maxHull() * 0.5;
     for (list, 0..) |sp, i| {
         if (e.special_cooldowns[i] > 0 or e.special_energy < sp.cost) continue;
         if (!self.specialAvailable(e, sp)) continue;
@@ -523,7 +523,7 @@ pub fn autoSpecials(self: *World, e: *Entity) void {
                 if (e.special_autonomy != .medium or e.attack_ordered or hurt) self.useSpecial(e.id, i, tid) catch {};
             },
             // SelfDestructClass: below a fifth of the hull, with crew.
-            .self_destruct => if (e.special_autonomy == .high and e.destruct_timer <= 0 and t.max_health > 0 and e.health / t.max_health < 0.2 and e.crew >= 1 and e.attack != null) {
+            .self_destruct => if (e.special_autonomy == .high and e.destruct_timer <= 0 and e.maxHull() > 0 and e.health / e.maxHull() < 0.2 and e.crew >= 1 and e.attack != null) {
                 self.useSpecial(e.id, i, null) catch {};
             },
             // Effects aimed at enemies: at the current target, or
@@ -853,12 +853,12 @@ pub fn fire(self: *World, e: *Entity, t: *Entity, w: types.Weapon, mount: u8) vo
 /// Destroys `e`; everything within its blast radius takes its maximum
 /// hull as damage (assumption: the ODFs give only the radius).
 pub fn selfDestruct(self: *World, e: *Entity) void {
-    const t = e.object_type orelse return;
-    const blast: types.Ordnance = .{ .damage = t.max_health };
+    if (e.object_type == null) return;
+    const blast: types.Ordnance = .{ .damage = e.maxHull() };
     e.destruct_timer = 0;
     for (self.entities.items) |*o| {
         if (o.id == e.id or !o.alive) continue;
-        if (distance(o.position, e.position) <= e.destruct_radius) self.applyDamage(o, t.max_health, blast);
+        if (distance(o.position, e.position) <= e.destruct_radius) self.applyDamage(o, e.maxHull(), blast);
     }
     self.applyDamage(e, e.health + e.shields + 1, .{ .ignore_shield = true, .damage = 0 });
     // Force the hull hit (the hit table may pick a subsystem).

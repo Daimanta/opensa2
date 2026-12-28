@@ -104,9 +104,7 @@ pub fn useSpecialAt(self: *World, id: u32, index: usize, target_id: ?u32, point:
             e.destruct_radius = sp.value;
             self.say(.SelfDestructBegun, e);
         },
-        .regeneration => if (e.object_type) |t| {
-            e.health = @min(e.health + t.max_health * sp.value / 100, t.max_health);
-        },
+        .regeneration => e.health = @min(e.health + e.maxHull() * sp.value / 100, e.maxHull()),
         .speed_boost => {
             e.boost = sp.duration;
             e.boost_factor = sp.value;
@@ -260,6 +258,7 @@ pub fn applyEffect(self: *World, e: *Entity, t: *Entity, fx: types.EffectSpec) v
             if (t.taken_over <= 0) t.true_team = t.team;
             t.taken_over = @max(t.taken_over, fx.duration);
             t.team = e.team;
+            World.classShields(t);
             t.attack = null;
             t.attack_ordered = false;
             self.leaveGroup(t);
@@ -529,8 +528,8 @@ pub fn applySelfEffect(self: *World, e: *Entity, index: usize, sp: types.Special
             // SeparatingWeapon::Simulate: the saucer and the battle
             // bridge take its place, sharing its hull fraction.
             const table = self.table orelse return true;
-            const t = e.object_type orelse return true;
-            const frac = if (t.max_health > 0) e.health / t.max_health else 1;
+            if (e.object_type == null) return true;
+            const frac = if (e.maxHull() > 0) e.health / e.maxHull() else 1;
             for ([_][]const u8{ fx.name, fx.name2 }, 0..) |name, k| {
                 const st = table.get(name) catch continue;
                 if (st.missing) continue;

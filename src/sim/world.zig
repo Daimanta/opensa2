@@ -793,8 +793,13 @@ pub const Entity = struct {
     billboard: []const u8 = "",
     /// `HideObject` (GameObject +0x26): not drawn.
     hidden: bool = false,
-    /// `SetMaxShields`: shield capacity (0: the class's).
+    /// `SetMaxShields`: shield capacity (0: the class's). Craft placed on
+    /// a map have their maximum hull here until an upgrade or a new team
+    /// (`World.classShields`).
     max_shields: f32 = 0,
+    /// The object's own maximum hull (GameObject +0x160), saved with a
+    /// map's craft; 0: the class's. Read it with `maxHull`.
+    max_health: f32 = 0,
     /// Planets: the team that colonized it (-1: none) and its colonists.
     colonized_by: i32 = -1,
     population: f32 = 0,
@@ -950,6 +955,12 @@ pub const Entity = struct {
     pub fn disabled(self: *const Entity, s: types.Subsystem) bool {
         if (self.timed_off[@backingInt(s)] > 0) return true;
         return (self.offline | self.switched_off) & (@as(u8, 1) << @intCast(@backingInt(s))) != 0;
+    }
+
+    /// GameObject::GetMaxHealth: the object's own maximum hull.
+    pub fn maxHull(self: *const Entity) f32 {
+        if (self.max_health > 0) return self.max_health;
+        return if (self.object_type) |t| t.max_health else 0;
     }
 
     /// Crewed type whose crew is gone.
@@ -1852,6 +1863,7 @@ pub const World = struct {
     pub const freeFreighter = production_mod.freeFreighter;
     pub const updateUpgrades = production_mod.updateUpgrades;
     pub const teamUpgrades = production_mod.teamUpgrades;
+    pub const classShields = production_mod.classShields;
     pub const maxShields = production_mod.maxShields;
     pub const scanRange = production_mod.scanRange;
     // combat.zig
@@ -2272,6 +2284,16 @@ pub fn loadMap(world: *World, table: *types.Table, map: *const bzn.Bzn) !void {
         if (t.kind == .ship) if (mapShipCrew(o)) |c| {
             e.crew = std.math.clamp(c, 0, crew_mod.maxCrew(&e));
         };
+        // Craft saved damaged start damaged, e.g. fed07's Allegheny (1/7
+        // of its hull), which the mission has the player repair. The map's
+        // maximum hull counts, not the class's, and full shields of the
+        // same size (Craft::Load 0x4c2834).
+        if (t.kind == .ship or types.isStation(t.kind)) if (mapHull(o)) |hull| {
+            e.max_health = hull.max;
+            e.health = hull.max * hull.fraction;
+            e.max_shields = hull.max;
+            e.shields = if (e.crewless()) 0 else hull.max;
+        };
         _ = try world.spawn(e);
     }
     // Wormholes name their partner by its saved handle (the first value of
@@ -2301,6 +2323,34 @@ fn mapCrew(o: bzn.Object) ?f32 {
     if (v.tag != .f32 or v.data.len != 4) return null;
     const c: f32 = @bitCast(std.mem.readInt(u32, v.data[0..4], .little));
     return if (std.math.isFinite(c) and c > 0 and c < 1e7) c else null;
+}
+
+/// The part of its hull a map object was saved with, if not all of it.
+/// GameObject::Load (0x4d2ce0) reads a 32 byte name, a bool, two integers
+/// and a bool (not in old versions), then the fraction (+0x158), the
+/// current (+0x15c, recomputed) and the maximum hull (+0x160). The class
+/// data before it varies, so the name is what to look for.
+/// The original also takes the maximum from the map; ours is the ODF's.
+const MapHull = struct { fraction: f32, max: f32 };
+
+fn mapHull(o: bzn.Object) ?MapHull {
+    for (o.payload, 0..) |name, i| {
+        if (name.tag != .chars or name.data.len != 32) continue;
+        const v = o.payload[i + 1 ..];
+        if (v.len < 7) return null;
+        if (v[0].tag != .byte or v[1].tag != .i32 or v[2].tag != .i32) continue;
+        const at: usize = if (v[3].tag == .byte) 4 else 3;
+        var f: [3]f32 = undefined;
+        for (&f, v[at..][0..3]) |*x, val| {
+            if (val.tag != .f32 or val.data.len != 4) return null;
+            x.* = @bitCast(std.mem.readInt(u32, val.data[0..4], .little));
+        }
+        // Objects without a hull are saved with 0 of 0. A fraction that
+        // is not positive counts as full (0x4d2e3d).
+        if (!(f[2] > 0) or !std.math.isFinite(f[2])) return null;
+        return .{ .fraction = if (f[0] > 0) @min(f[0], 1) else 1, .max = f[2] };
+    }
+    return null;
 }
 
 /// The crew a ship was saved with: the second value of its class data
@@ -4950,6 +5000,56 @@ test "map ships keep their saved crew, none making them derelict" {
     try testing.expectEqual(@as(?f32, 0), mapShipCrew(w_o));
     w_o.payload = wreck[0..1];
     try testing.expectEqual(@as(?f32, null), mapShipCrew(w_o));
+}
+
+test "map craft keep their saved hull and its maximum" {
+    const bits = struct {
+        fn of(comptime x: f32) [4]u8 {
+            return std.mem.toBytes(@as(u32, @bitCast(x)));
+        }
+    }.of;
+    const zero = std.mem.toBytes(@as(u32, 0));
+    const seventh = bits(1.0 / 7.0);
+    const cur = bits(50);
+    const max = bits(350);
+    const name: [32]u8 = @splat(0);
+    var vals = [_]bzn.Value{
+        .{ .tag = .f32, .data = &zero },    .{ .tag = .chars, .data = &name }, .{ .tag = .byte, .data = &.{1} },
+        .{ .tag = .i32, .data = &zero },    .{ .tag = .i32, .data = &zero },   .{ .tag = .byte, .data = &.{0} },
+        .{ .tag = .f32, .data = &seventh }, .{ .tag = .f32, .data = &cur },    .{ .tag = .f32, .data = &max },
+    };
+    const o: bzn.Object = .{ .odf = "s", .sequence = 0, .position = .{ 0, 0, 0 }, .team = 1, .label = "s", .handle = 0, .transform = @splat(0), .payload = &vals };
+    try testing.expectApproxEqAbs(@as(f32, 1.0 / 7.0), mapHull(o).?.fraction, 1e-6);
+    try testing.expectEqual(@as(f32, 350), mapHull(o).?.max);
+    // Undamaged, and without a hull.
+    vals[6].data = &comptime bits(1);
+    try testing.expectEqual(MapHull{ .fraction = 1, .max = 350 }, mapHull(o).?);
+    vals[6].data = &zero;
+    try testing.expectEqual(@as(f32, 1), mapHull(o).?.fraction);
+    vals[8].data = &zero;
+    try testing.expectEqual(@as(?MapHull, null), mapHull(o));
+}
+
+test "an object's own maximum hull replaces its class's" {
+    const t: ObjectType = .{ .odf = "s", .kind = .ship, .max_health = 720, .can_repair = true };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    const id = try w.spawn(makeEntity(&t, 1, .{ 0, 0, 0 }, 0, "s"));
+    const e = w.get(id).?;
+    try testing.expectEqual(@as(f32, 720), e.maxHull());
+    e.max_health = 350;
+    e.max_shields = 350;
+    e.health = 349;
+    try testing.expect(repair_mod.needsRepair(e));
+    // Repairs stop at its own maximum.
+    for (0..200) |_| _ = w.dryDock(e, 1);
+    try testing.expectEqual(@as(f32, 350), e.health);
+    try testing.expect(!repair_mod.needsRepair(e));
+    // A new team gives it its class's shields, not its class's hull.
+    try testing.expectEqual(@as(f32, 350), w.maxShields(e));
+    World.classShields(e);
+    try testing.expectEqual(@as(f32, 720), w.maxShields(e));
+    try testing.expectEqual(@as(f32, 350), e.maxHull());
 }
 
 test "a full freighter weighs distance against the queue at each station" {
