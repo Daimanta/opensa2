@@ -177,14 +177,36 @@ pub fn updateTarget(self: *World, e: *Entity) void {
             e.attack_ordered = false;
         } else if (!e.attack_ordered and t.crewless()) {
             e.attack = null;
-        } else if (e.attack_ordered or (reach != null and edgeDistance(e, reach.?.centre, t) <= reach.?.radius)) return;
+        } else if (e.attack_ordered or (reach != null and self.teamSees(e, t) and edgeDistance(e, reach.?.centre, t) <= reach.?.radius)) return;
         e.attack = null;
     }
-    const r = reach orelse return;
+    e.attack = self.nearestTarget(e, reach orelse return);
+}
+
+/// Whether `e`'s team sees `t` now. CraftProcess::Valid_Target
+/// (0x43a2f0) refuses a target the team does not see, so a gun that
+/// outranges its ship's sensors needs a spotter.
+pub fn teamSees(self: *const World, e: *const Entity, t: *const Entity) bool {
+    if (!t.visibleTo(e.team)) return false;
+    if (!self.fog or e.team <= 0 or e.team >= economy.max_teams) return true;
+    return t.seenBy(e.team);
+}
+
+/// Whether `e` may fire at `t`: seen, or ordered for a computer player
+/// (CraftProcess::ChooseAValidTarget 0x43a8f2 lets IsAIControlled ships
+/// fire at an ordered target they do not see).
+pub fn mayFireAt(self: *const World, e: *const Entity, t: *const Entity) bool {
+    if (self.teamSees(e, t)) return true;
+    return e.attack_ordered and e.team >= 0 and e.team < economy.max_teams and self.ai[@intCast(e.team)] != null;
+}
+
+/// The nearest hostile target the team sees within `r` (CraftProcess::
+/// Nearest_Enemy_Within 0x43ad60).
+pub fn nearestTarget(self: *World, e: *const Entity, r: Reach) ?u32 {
     var best: ?u32 = null;
     var best_d: f32 = std.math.floatMax(f32);
     for (self.entities.items) |*o| {
-        if (!o.targetable() or !self.hostile(e, o) or !o.visibleTo(e.team)) continue;
+        if (!o.targetable() or !self.hostile(e, o) or !self.teamSees(e, o)) continue;
         if (edgeDistance(e, r.centre, o) > r.radius) continue;
         const d = distance(e.position, o.position);
         if (d < best_d) {
@@ -192,7 +214,7 @@ pub fn updateTarget(self: *World, e: *Entity) void {
             best_d = d;
         }
     }
-    e.attack = best;
+    return best;
 }
 
 /// CraftProcess::Update_Who_To_Fire_At (0x43abe0) measures between the
@@ -201,11 +223,13 @@ pub fn edgeDistance(e: *const Entity, centre: [3]f32, t: *const Entity) f32 {
     return distance(centre, t.position) - radiusOf(e) - radiusOf(t);
 }
 
+pub const Reach = struct { centre: [3]f32, radius: f32 };
+
 /// Where a ship picks its own targets: weapon range around itself; on
 /// red alert, mobile ships reach further by their movement autonomy;
 /// guards cover what they guard; hunters everything they can see.
 /// Null on green alert (it fires only when ordered).
-pub fn targetReach(self: *World, e: *const Entity) ?struct { centre: [3]f32, radius: f32 } {
+pub fn targetReach(self: *World, e: *const Entity) ?Reach {
     const range = e.maxRange();
     if (range <= 0 or e.alert == .green) return null;
     if (e.retreating) return .{ .centre = e.position, .radius = range };
@@ -294,7 +318,7 @@ pub fn autoSpecials(self: *World, e: *Entity) void {
                 const target = e.attack orelse continue;
                 if (e.special_autonomy == .medium and !e.attack_ordered and !hurt) continue;
                 const target_e = self.get(target).?;
-                if (target_e.team == e.team) continue;
+                if (target_e.team == e.team or !self.mayFireAt(e, target_e)) continue;
                 self.useSpecial(e.id, i, target) catch {};
             },
             // RegenerationWeaponClass::CombatUtility (0x6633e0): with
@@ -344,7 +368,7 @@ pub fn autoSpecials(self: *World, e: *Entity) void {
                     const target = e.attack orelse continue;
                     if (e.special_autonomy == .medium and !e.attack_ordered and !hurt) continue;
                     const target_e = self.get(target).?;
-                    if (!self.hostile(e, target_e)) continue;
+                    if (!self.hostile(e, target_e) or !self.mayFireAt(e, target_e)) continue;
                     if (sp.area) |area| {
                         if (distance(e.position, target_e.position) - radiusOf(e) - radiusOf(target_e) > area.range) continue;
                         self.useSpecial(e.id, i, null) catch {};
@@ -531,7 +555,10 @@ pub fn setAttackMode(self: *World, id: u32, mode: AttackMode) void {
 pub fn fireWeapons(self: *World, e: *Entity) void {
     const weapons = e.weapons();
     for (e.cooldowns[0..weapons.len]) |*c| c.* = @max(c.* - dt, 0);
-    const t = self.get(e.attack orelse return).?;
+    var t = self.get(e.attack orelse return).?;
+    // An ordered target out of sight: at the nearest enemy in range
+    // instead, if any.
+    if (!self.mayFireAt(e, t)) t = self.get(self.nearestTarget(e, .{ .centre = e.position, .radius = e.maxRange() }) orelse return).?;
     // Weapon::mAbleToHit (0x66f8c0): in range when within the weapon's
     // range plus both bounding radii.
     const d = distance(e.position, t.position) - radiusOf(e) - radiusOf(t);

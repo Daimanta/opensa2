@@ -836,6 +836,8 @@ pub const ObjectType = struct {
     percent_nebula_warn: f32 = 0.3,
     /// Sensor range (`rangeScan`; craft and stations inherit 800).
     range_scan: f32 = 0,
+    /// Sensor range with the sensors knocked out (`damagedScan`).
+    damaged_scan: f32 = 0,
     /// Starbases and planets: crew capacity they give their team (`maxCrewGain`).
     crew_gain: f32 = 0,
     /// Officer capacity it adds when finished (`officerGain`).
@@ -1186,6 +1188,7 @@ pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, op
     t.repair_rate = obj.getFloat("repairRate") orelse 0;
     t.can_repair = obj.getBool("can_repair") orelse true;
     t.range_scan = obj.getFloat("rangeScan") orelse 0;
+    t.damaged_scan = obj.getFloat("damagedScan") orelse 0;
     // StarbaseClass reads maxCrewGain into +0x4c0 (default 3000),
     // PlanetClass into +0x4a0 (default 10000): crew capacity the object
     // gives its team while it holds it (SetTeam/ClearTeam call

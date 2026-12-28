@@ -26,6 +26,24 @@ opensa2: `World.fireWeapons` and `tooFar` (chase and pursuit, direct
 attack mode; the attack patterns keep their 1.1 x range on the hull gap).
 The sim measures on the ground plane, the original in 3D.
 
+## The target must be seen
+
+CraftProcess::Valid_Target (0x43a2f0) refuses a craft whose visible-to
+mask (GameObject +0x8) has no bit of the ship's team
+(GetTeamsVisibleTo 0x4d0d00: allies count). So no ship picks a target
+its team does not see, however far its weapon reaches. An ordered
+target out of sight is kept and approached, but
+CraftProcess::ChooseAValidTarget (0x43a8f2) fires at it only for an
+AI-controlled ship; a player's ship takes the nearest valid enemy in
+range meanwhile.
+
+The Steamrunner (`rangeScan` 900, torpedo 1200, phaser 500) therefore
+needs a spotter for the last part of its range (SiegeFleet::
+SpotTheTarget 0x448c20 sends one for the computer players). With its
+sensors out a craft sees `damagedScan` (125; CraftClass 0x4c0c40).
+
+opensa2: `World.teamSees`, `mayFireAt`, `scanRange`.
+
 ## Artillery (ArtilleryClass, Artillery, ShockwaveExplosion)
 
 Artillery torpedoes (for example `artlphot`: `targetLocation = 1`,

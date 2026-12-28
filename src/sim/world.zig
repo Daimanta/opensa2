@@ -1854,6 +1854,10 @@ pub const World = struct {
     pub const updateCapture = combat_mod.updateCapture;
     pub const recordStationAttack = combat_mod.recordStationAttack;
     pub const damageSystem = combat_mod.damageSystem;
+    pub const Reach = combat_mod.Reach;
+    pub const teamSees = combat_mod.teamSees;
+    pub const mayFireAt = combat_mod.mayFireAt;
+    pub const nearestTarget = combat_mod.nearestTarget;
     pub const updateTarget = combat_mod.updateTarget;
     pub const edgeDistance = combat_mod.edgeDistance;
     pub const targetReach = combat_mod.targetReach;
@@ -2463,7 +2467,7 @@ test "combat: an armed ship destroys an enemy, neutrals are left alone" {
     const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 10, .speed = 1e6 } };
     const torp: types.Weapon = .{ .odf = "torp", .range = 600, .shot_delay = 2, .hit_chance = 1, .ordnance = .{ .damage = 30, .speed = 300, .life_span = 4 } };
     const weapons = [_]types.Weapon{ gun, torp };
-    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .weapons = &weapons };
+    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .range_scan = 800, .weapons = &weapons };
     const hull: ObjectType = .{ .odf = "hull", .kind = .ship, .max_health = 100 };
 
     var w = World.init(testing.allocator, 7);
@@ -2485,7 +2489,7 @@ test "combat: an armed ship destroys an enemy, neutrals are left alone" {
 test "diplomacy: allies and inactive teams are not attacked" {
     const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 10, .speed = 1e6 } };
     const weapons = [_]types.Weapon{gun};
-    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .weapons = &weapons };
+    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .range_scan = 800, .weapons = &weapons };
     var w = World.init(testing.allocator, 7);
     defer w.deinit();
     const slots = [_]bzn.PlayerSlot{
@@ -2619,6 +2623,7 @@ fn goldenScenario(gpa: Allocator) !u64 {
         .max_health = 150,
         .shield_rate = 1.5,
         .radius = 35,
+        .range_scan = 2000,
         .subsystems = .{ 20, 20, 20, 20, 20 },
         .hit_percent = .{ 57, 5, 8.5, 5, 8, 8, 8.5 },
         .costs = .{ .crew = 80 },
@@ -2653,8 +2658,8 @@ test "artillery: the shell lands where the target was and its shockwave does the
     const pulse: types.Weapon = .{ .odf = "pulse", .range = 900, .shot_delay = 1, .ordnance = .{ .damage = 10, .speed = 1e6 } };
     const arts = [_]types.Weapon{art};
     const pulses = [_]types.Weapon{pulse};
-    const ship: ObjectType = .{ .odf = "arty", .kind = .ship, .max_health = 300, .radius = 12, .weapons = &arts, .movement = .{ .max_speed = 50, .accel = 5, .turn_rate = 3 } };
-    const base: ObjectType = .{ .odf = "base", .kind = .starbase, .max_health = 6000, .radius = 122, .weapons = &pulses };
+    const ship: ObjectType = .{ .odf = "arty", .kind = .ship, .max_health = 300, .radius = 12, .range_scan = 1200, .weapons = &arts, .movement = .{ .max_speed = 50, .accel = 5, .turn_rate = 3 } };
+    const base: ObjectType = .{ .odf = "base", .kind = .starbase, .max_health = 6000, .radius = 122, .range_scan = 1200, .weapons = &pulses };
     var w = World.init(testing.allocator, 3);
     defer w.deinit();
     const b = try w.spawn(makeEntity(&base, 2, .{ 0, 0, 0 }, 0, "b"));
@@ -2684,7 +2689,7 @@ test "combat is deterministic" {
     const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1.5, .hit_chance = 0.6, .ordnance = .{ .damage = 9, .damage_variance = 3, .speed = 1e6 } };
     const torp: types.Weapon = .{ .odf = "torp", .range = 600, .shot_delay = 2, .hit_chance = 0.5, .ordnance = .{ .damage = 30, .damage_variance = 2, .speed = 300, .life_span = 4 } };
     const weapons = [_]types.Weapon{ gun, torp };
-    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 300, .weapons = &weapons, .movement = .{ .max_speed = 100, .accel = 0.9, .turn_rate = 0.9 } };
+    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 300, .range_scan = 700, .weapons = &weapons, .movement = .{ .max_speed = 100, .accel = 0.9, .turn_rate = 0.9 } };
     var hashes: [2]u64 = undefined;
     for (&hashes) |*h| {
         var w = World.init(testing.allocator, 99);
@@ -3939,7 +3944,7 @@ test "formation move: form up, travel at the slowest pace, end in the slots" {
 test "attack patterns: circling keeps the target in range and goes round it" {
     const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 1, .speed = 1e6 } };
     const weapons = [_]types.Weapon{gun};
-    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .weapons = &weapons, .movement = .{ .max_speed = 120, .accel = 2, .turn_rate = 3 } };
+    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .range_scan = 800, .weapons = &weapons, .movement = .{ .max_speed = 120, .accel = 2, .turn_rate = 3 } };
     const hull: ObjectType = .{ .odf = "hull", .kind = .ship, .max_health = 10000 };
     for ([_]AttackMode{ .circle, .cloverleaf, .flyby }) |mode| {
         var w = World.init(testing.allocator, 4);
@@ -5249,8 +5254,8 @@ test "a ship pitches towards the height it moves to, and levels out" {
 
 test "planets lose population to hits but are never destroyed; only some ships may attack them" {
     const weapons = [_]types.Weapon{.{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 100, .speed = 1e6 } }};
-    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 100, .weapons = &weapons, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
-    const bomber: ObjectType = .{ .odf = "bomber", .kind = .ship, .max_health = 100, .weapons = &weapons, .can_attack_planets = true, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .max_health = 100, .range_scan = 800, .weapons = &weapons, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const bomber: ObjectType = .{ .odf = "bomber", .kind = .ship, .max_health = 100, .range_scan = 800, .weapons = &weapons, .can_attack_planets = true, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
     const planet: ObjectType = .{ .odf = "p", .kind = .planet, .max_health = 1000, .radius = 100 };
     var w = World.init(testing.allocator, 3);
     defer w.deinit();
@@ -5291,4 +5296,30 @@ test "five ships built to a rally point all stay there" {
         try testing.expect(World.distance(e.position, .{ 600, 0, 600 }) < 150);
         try testing.expect(e.goal == null);
     }
+}
+
+test "a gun that outranges its ship's sensors needs a spotter; sensors out sees damagedScan" {
+    const gun = [_]types.Weapon{.{ .odf = "g", .range = 1200, .shot_delay = 1, .ordnance = .{ .damage = 1, .speed = 1e6 } }};
+    const art: ObjectType = .{ .odf = "art", .kind = .ship, .max_health = 100, .radius = 10, .range_scan = 900, .damaged_scan = 125, .weapons = &gun };
+    const plain: ObjectType = .{ .odf = "p", .kind = .ship, .max_health = 1000, .radius = 10, .range_scan = 100 };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    const a = try w.spawn(makeEntity(&art, 1, .{ 0, 0, 0 }, 0, "a"));
+    const t = try w.spawn(makeEntity(&plain, 2, .{ 1100, 0, 0 }, 0, "t"));
+    for (0..30) |_| w.step();
+    try testing.expect(w.get(a).?.attack == null);
+    // Ordered: it keeps the target but holds fire until it is seen.
+    w.orderAttack(a, t);
+    for (0..30) |_| w.step();
+    try testing.expectEqual(t, w.get(a).?.attack.?);
+    try testing.expectEqual(@as(f32, 1000), w.get(t).?.health);
+    // A spotter next to the target.
+    const s = try w.spawn(makeEntity(&plain, 1, .{ 1100, 0, 50 }, 0, "s"));
+    for (0..30) |_| w.step();
+    try testing.expect(w.get(t).?.health < 1000);
+    w.get(s).?.alive = false;
+    // Sensors out.
+    try testing.expectEqual(@as(f32, 900), w.scanRange(w.get(a).?));
+    w.get(a).?.offline |= @as(u8, 1) << @intCast(@backingInt(types.Subsystem.sensors));
+    try testing.expectEqual(@as(f32, 125), w.scanRange(w.get(a).?));
 }

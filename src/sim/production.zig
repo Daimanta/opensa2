@@ -722,5 +722,8 @@ pub fn maxShields(self: *const World, e: *const Entity) f32 {
 /// CraftClass::GetScanRange: `rangeScan` x the team's sensor upgrade.
 pub fn scanRange(self: *const World, e: *const Entity) f32 {
     const t = e.object_type orelse return 0;
-    return t.range_scan * self.teamUpgrades(e.team).scan;
+    // Craft::DisableSensors (0x4c9610) and mDisableSystem set the scanner
+    // to CraftClass's damagedScan (0x4c0c40), with the same upgrade.
+    const out = e.disabled(.sensors) or e.nebula & world.NebulaFx.sensors != 0;
+    return (if (out) t.damaged_scan else t.range_scan) * self.teamUpgrades(e.team).scan;
 }
