@@ -654,7 +654,14 @@ pub const Game = struct {
         if (eql(u8, name, "GetHandle")) return self.handleOf(str(args[0]) orelse return 0);
         if (eql(u8, name, "Exists") or eql(u8, name, "IsAlive")) return @intFromBool(self.entity(h) != null);
         if (eql(u8, name, "DoesNotExist")) return @intFromBool(self.entity(h) == null);
-        if (eql(u8, name, "IsExploding")) return 0;
+        // 0x454bb0: the object is still there, but blowing up (GameObject
+        // +0x113, which also ends IsAlive). Ours is dead at once when
+        // destroyed, so from then on for as long as its death lasts. An
+        // object a script just removes never explodes.
+        if (eql(u8, name, "IsExploding")) {
+            const e = self.world.get(h) orelse return 0;
+            return @intFromBool(!e.alive and e.destroyed_tick > 0 and self.world.tick - e.destroyed_tick <= sim.dying_max_ticks);
+        }
         if (eql(u8, name, "IsDerelict")) return @intFromBool(if (self.entity(h)) |e| isDerelict(e) else false);
         if (eql(u8, name, "IsCompromised")) {
             const e = self.entity(h) orelse return 1;
@@ -1823,6 +1830,28 @@ test "handles, teams and counts" {
     try testing.expectEqual(@as(?u32, 3), g.call("GetPerceivedTeam", &args));
     try testing.expectEqual(@as(?u32, 1), g.call("GetRealTeam", &args));
     try testing.expectEqual(@as(?u32, null), g.call("NoSuchMethod", &args));
+}
+
+test "a destroyed object is exploding for a while, a removed one is not" {
+    const testing = std.testing;
+    const portal: types.ObjectType = .{ .odf = "bportal", .kind = .ship, .max_health = 100 };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    var g = Game.init(testing.allocator, &w, null, &.{});
+    defer g.deinit();
+    const a = try w.spawn(.{ .id = 0, .movement = .{}, .odf = "bportal", .object_type = &portal, .label = "a", .team = 1, .position = .{ 0, 0, 0 }, .heading = 0, .health = 100 });
+    const b = try w.spawn(.{ .id = 0, .movement = .{}, .odf = "bportal", .object_type = &portal, .label = "b", .team = 1, .position = .{ 900, 0, 0 }, .heading = 0, .health = 100 });
+    for (0..5) |_| w.step();
+    var args = [_]u32{ a, 0, 0, 0 };
+    try testing.expectEqual(@as(?u32, 0), g.call("IsExploding", &args));
+    w.destroy(w.get(a).?);
+    try testing.expectEqual(@as(?u32, 1), g.call("IsExploding", &args));
+    try testing.expectEqual(@as(?u32, 0), g.call("IsAlive", &args));
+    for (0..6 * sim.tick_rate) |_| w.step();
+    try testing.expectEqual(@as(?u32, 0), g.call("IsExploding", &args));
+    args[0] = b;
+    _ = g.call("RemoveObject", &args);
+    try testing.expectEqual(@as(?u32, 0), g.call("IsExploding", &args));
 }
 
 test "a researched pod is counted, but is no station" {

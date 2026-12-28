@@ -448,6 +448,15 @@ how the box reappears after "we have completed a mission objective".
 opensa2 counts the calls (`Presentation.objectives_calls`) and opens or
 closes the box on each new one; save version 14.
 
+## Losing an object (IsExploding)
+
+`IsExploding(handle)` (ScriptInterfaceImp 0x454bb0) is true once an object
+blows up (+0x113, set by Craft::Explode), which is also when `IsAlive`
+turns false. fed06 fails on it when the transwarp portal is destroyed; its
+self-destruct, about 75 s after the Borg take the portal back, ends in the
+same rule. Also used by borg05, fed07, fed10 and kling10. In opensa2 it is
+true from the destruction for `dying_max_ticks` (5 s).
+
 ## Losing a unit the mission needs (IsCompromised)
 
 Missions test their key units with `IsCompromised(handle, team)`
