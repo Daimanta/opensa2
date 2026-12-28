@@ -67,6 +67,7 @@ const useSpecial = @import("build.zig").useSpecial;
 const specialLead = @import("build.zig").specialLead;
 const voice = @import("sound.zig").voice;
 const yardGroup = @import("build.zig").yardGroup;
+const portraitClick = @import("select.zig").portraitClick;
 
 /// (Re)loads the interface for `race` when it changes.
 pub fn ensureHud(race: []const u8) void {
@@ -103,6 +104,7 @@ pub fn hudClick(b: HudButton) void {
     const m = if (state.map) |*mm| mm else return;
     switch (b.action) {
         .build => |n| buildItem(n),
+        .portrait => |id| portraitClick(m, id, false),
         .special => |n| {
             const e = specialLead(m) orelse return;
             var sbuf: [sim.max_specials]sim.types.Special = undefined;

@@ -8,6 +8,7 @@ const sim = armada.sim;
 const state = &@import("state.zig").state;
 const HudButton = @import("state.zig").HudButton;
 const MapState = @import("state.zig").MapState;
+const addButton = @import("hud.zig").addButton;
 const bar = @import("hud.zig").bar;
 const constructionBar = @import("hud.zig").constructionBar;
 const drawTooltip = @import("tooltips.zig").drawTooltip;
@@ -477,7 +478,12 @@ pub fn drawInfoMulti(hd: *render.hud.Hud, u: *const render.ui.Ui, m: *const MapS
         const e = &m.world.entities.items[m.placed.items[pi].entity];
         const t = e.object_type orelse continue;
         var kb: [32]u8 = undefined;
-        if (hd.rect(std.fmt.bufPrint(&kb, "infoMultiShipIcon_{d}", .{i}) catch continue)) |r| wireframe(hd, u, e, t, offset(panel, r));
+        if (hd.rect(std.fmt.bufPrint(&kb, "infoMultiShipIcon_{d}", .{i}) catch continue)) |r| {
+            const at = offset(panel, r);
+            wireframe(hd, u, e, t, at);
+            const p0 = u.pinned(at.x + at.w / 2, at.y + at.h / 2).toWindow(at.x, at.y);
+            addButton(.{ .x = p0[0], .y = p0[1], .w = at.w * u.scale, .h = at.h * u.scale, .action = .{ .portrait = e.id } });
+        }
         const hull = if (t.max_health > 0) e.health / t.max_health else 0;
         if (hd.rect(std.fmt.bufPrint(&kb, "infoMultiShipShield_{d}", .{i}) catch continue)) |r| bar(hd, u, offset(panel, r), hull, hullColor(hull));
     }

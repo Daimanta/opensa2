@@ -212,7 +212,7 @@ pub const HudButton = struct {
     y: f32,
     w: f32,
     h: f32,
-    action: union(enum) { build: usize, special: usize, minimap, panel, objectives, order: Order, cancel: usize, ship_filter, station_filter, inert, show_more, menu, toggle_view, idle, help, palette_mode, comm, comm_select: i32, comm_step: CommStep, comm_give: sim.GiveKind, comm_give_units },
+    action: union(enum) { build: usize, special: usize, portrait: u32, minimap, panel, objectives, order: Order, cancel: usize, ship_filter, station_filter, inert, show_more, menu, toggle_view, idle, help, palette_mode, comm, comm_select: i32, comm_step: CommStep, comm_give: sim.GiveKind, comm_give_units },
 
     pub fn contains(self: HudButton, px: f32, py: f32) bool {
         return px >= self.x and py >= self.y and px < self.x + self.w and py < self.y + self.h;

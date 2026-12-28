@@ -31,6 +31,7 @@ const double_click_time = @import("select.zig").double_click_time;
 const focusNextSelected = @import("select.zig").focusNextSelected;
 const fovy = @import("camera.zig").fovy;
 const groupKey = @import("select.zig").groupKey;
+const portraitClick = @import("select.zig").portraitClick;
 const holdCameraKey = @import("camera.zig").holdCameraKey;
 const hudButtonAt = @import("hud.zig").hudButtonAt;
 const hudClick = @import("hud.zig").hudClick;
@@ -90,7 +91,9 @@ pub fn onEvent(ev: [*c]const sapp.Event) callconv(.c) void {
             // camera.
             const swap = state.overview.enabled and link.settings.left_click;
             if (e.mouse_button == .LEFT) if (hudButtonAt(e.mouse_x, e.mouse_y)) |b| {
-                if (swap and b.action == .minimap) minimapOrder() else hudClick(b);
+                if (swap and b.action == .minimap) minimapOrder() else if (b.action == .portrait) {
+                    if (state.map) |*mm| portraitClick(mm, b.action.portrait, (e.modifiers & sapp.modifier_shift) != 0);
+                } else hudClick(b);
                 if (!swap and b.action == .minimap) state.dragging = .minimap;
                 return;
             };

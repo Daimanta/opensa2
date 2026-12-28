@@ -290,6 +290,10 @@ cOverViewImp keeps two cGroupMgrs of ten groups each. +0x14c holds ships
 and +0x1c4 holds stations. Groups are numbered 0–9 (cGroup+8) and hold
 entity handles.
 
+- **Portraits of a group selection** (ShipIcon::Simulate 0x4f7470, the
+  `infoMultiShipIcon_<n>` areas): a click selects only that ship
+  (cOverViewImp::Select 0x51f600), Shift+click takes it out of the
+  selection.
 - **Keys** (mCheckGroupSelect 0x521110, Input.map group_select_0-9):
   - Ctrl+n binds the selection to group n (mBindGroup(n, !Shift)).
   - Ctrl+Shift+n adds the selection to group n instead.

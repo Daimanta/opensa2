@@ -6,6 +6,7 @@ const sapp = sokol.app;
 const armada = @import("armada");
 const math = armada.math;
 const sim = armada.sim;
+const placedIndexOf = @import("models.zig").placedIndexOf;
 const state = &@import("state.zig").state;
 const FormationChoice = @import("state.zig").FormationChoice;
 const MapState = @import("state.zig").MapState;
@@ -187,6 +188,24 @@ pub fn selectNext(m: *MapState, kind: SelectKind, center: bool) void {
     m.selection.clearRetainingCapacity();
     m.selection.append(state.gpa, i) catch {};
     if (center) state.camera.target = toRender(e.position);
+}
+
+/// A click on a portrait of a group selection (ShipIcon::Simulate
+/// 0x4f7470, cOverViewImp::Select 0x51f600): only that ship is selected;
+/// with Shift it leaves the selection instead.
+pub fn portraitClick(m: *MapState, id: u32, shift: bool) void {
+    const i = placedIndexOf(m, id) orelse return;
+    // Select ends any order or placement waiting for a click.
+    state.targeting = null;
+    state.pending_order = null;
+    state.placing = null;
+    if (shift) {
+        if (std.mem.indexOfScalar(usize, m.selection.items, i)) |k| _ = m.selection.orderedRemove(k);
+        return;
+    }
+    m.selection.clearRetainingCapacity();
+    m.selection.append(state.gpa, i) catch return;
+    voice(m, i, .select);
 }
 
 /// focus_next_selected (cOverViewImp, "\\" key): the camera goes to the
