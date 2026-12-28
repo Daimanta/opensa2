@@ -1287,9 +1287,12 @@ pub fn drawPalette(m: *MapState, hd: *render.hud.Hud, u: *render.ui.Ui) void {
     }
     const step_y: f32 = if (popup) cell.h + gap else -(cell.h + gap);
     const y_top = if (popup) y_first else y_first - @as(f32, @floatFromInt(rows - 1)) * (cell.h + gap);
+    // Wide windows: the fixed bar starts at the info panel's left end,
+    // which moved out to meet the minimap (drawGameHud's info_extra).
     const anchors_saved = u.anchor_count;
-    defer u.anchor_count = anchors_saved;
-    if (popup) u.anchor_count = 0;
+    const offset_saved = u.offset;
+    if (!popup and u.anchor_count > 0) u.offset[0] = 0;
+    u.anchor_count = 0;
     // Clicks between the buttons stay in the palette.
     {
         const used = @min(n, cols);
@@ -1337,6 +1340,8 @@ pub fn drawPalette(m: *MapState, hd: *render.hud.Hud, u: *render.ui.Ui) void {
         }
         addButton(wr);
     }
+    u.anchor_count = anchors_saved;
+    u.offset = offset_saved;
     // The tooltip (name, then cost) after the game's tooltip delay.
     if (hover) |i| {
         const it = &items[i];
