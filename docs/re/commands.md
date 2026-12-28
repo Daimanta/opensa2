@@ -25,7 +25,7 @@ Recrew, Transport and the build menu (its shield). It has no orders menu
 
 | Setting | Values | Rule | Source |
 |---|---|---|---|
-| Alert (`GREEN/YELLOW/RED_ALERT`) | green, yellow, red | green: fires only at an ordered target; yellow: fires at hostiles in weapon range; red: also goes after them as far as the movement autonomy allows | stored per ship by the game (`CraftProcess`, read by `Craft::GetAlertStatus`); the behaviour per level is the game's documented one, not yet traced in its code |
+| Alert (`GREEN/YELLOW/RED_ALERT`) | green, yellow, red | green: fires only at an ordered target; yellow: fires back when hit in the last 15 s, and goes after who hits it or a friend; red: also goes after them as far as the movement autonomy allows | stored per ship by the game (`CraftProcess`, read by `Craft::GetAlertStatus`); traced in CraftProcess, see weapons.md "Choosing a target" |
 | Movement autonomy (`MOVE_LOW/MED/HIGH`) | low, medium, high | on red alert: low stays put; medium chases within 400 of its post; high anywhere it can see (`rangeScan`) | 400: game (`CraftProcess::sk_MEDIUM_AUTONOMY_TETHER_DISTANCE`) |
 | Special weapon autonomy (`SPECIAL_WEAPON_AUTONOMY_*`) | none, medium, high | high: offensive specials at the current target whenever ready, regeneration below half hull; medium: only at a commanded target or below half hull; self-destruct, cloak, speed boost and cloak detection never on their own | guess |
 

@@ -163,8 +163,8 @@ pub fn damageSystem(self: *World, id: u32, k: types.Subsystem, amount: f32) void
     if (e.systems[i] == 0) e.offline |= @as(u8, 1) << @intCast(i);
 }
 
-/// Keeps an ordered target until it dies; otherwise picks the nearest
-/// hostile target within weapon range (ties: lowest id).
+/// Keeps an ordered target until it dies; otherwise picks the one worth
+/// most (`targetScore`) within reach.
 pub fn updateTarget(self: *World, e: *Entity) void {
     // A cloaked ship (without a cloak enhancer's leave to fire) attacks
     // only on orders or when provoked, and drops its cloak to do so.
@@ -211,10 +211,60 @@ fn chooseTarget(self: *World, e: *Entity) void {
             e.attack_ordered = false;
         } else if (!e.attack_ordered and t.crewless()) {
             e.attack = null;
-        } else if (e.attack_ordered or (reach != null and self.teamSees(e, t) and edgeDistance(e, reach.?.centre, t) <= reach.?.radius)) return;
+        } else if (e.attack_ordered) {
+            return;
+        } else if (reach != null and self.teamSees(e, t) and edgeDistance(e, reach.?.centre, t) <= reach.?.radius) {
+            // On red alert a free ship follows the best target
+            // (ChooseAValidTarget 0x43a859), assessed every 2 s
+            // (CombatSituation::Assess 0x42dbc0); all others keep theirs
+            // (Update_Who_To_Fire_At 0x43abe0).
+            const assess = (self.tick + e.id) % (2 * tick_rate) == 0;
+            if (!(assess and e.alert == .red and e.duty == .none and free(e))) return;
+            const best = self.get(self.bestTarget(e, reach.?) orelse return).?;
+            // Not between equals.
+            if (targetScore(best) > targetScore(t)) e.attack = best.id;
+            return;
+        }
         e.attack = null;
     }
-    e.attack = self.nearestTarget(e, reach orelse return);
+    if (reach) |r| e.attack = self.bestTarget(e, r);
+    if (e.attack == null) if (provoker(self, e)) |by| {
+        e.attack = by;
+        e.attack_ordered = true;
+    };
+}
+
+/// Whether the ship may leave where it is for a target of its own.
+fn free(e: *const Entity) bool {
+    if (!e.movement.canMove() or e.job != null or e.mine_state != .off or e.trade_leg != .off or e.retreating) return false;
+    if (e.goal != null and !e.self_goal) return false;
+    return switch (e.duty) {
+        .none, .guard, .patrol, .hunt => true,
+        else => false,
+    };
+}
+
+/// Whom an idle ship without a target goes after: who hit it in the last
+/// second (CraftProcess::Stop 0x434488), or hit a friend within its
+/// sensors (AlliesEngagedInCombat 0x433fe0). It is an attack order.
+fn provoker(self: *World, e: *const Entity) ?u32 {
+    if (e.alert == .green or e.duty != .none or !free(e) or e.weapons().len == 0) return null;
+    if (attackerOf(self, e, e)) |by| return by;
+    const scan = self.scanRange(e);
+    for (self.entities.items) |*o| {
+        if (o.id == e.id or !o.alive or !self.friends(e.team, o.team)) continue;
+        if (!hitLately(self, o) or distance(e.position, o.position) > scan) continue;
+        if (attackerOf(self, e, o)) |by| return by;
+    }
+    return null;
+}
+
+/// The enemy of `e` that hit `victim` in the last second.
+fn attackerOf(self: *World, e: *const Entity, victim: *const Entity) ?u32 {
+    if (!hitLately(self, victim)) return null;
+    const by = self.get(victim.last_attacker) orelse return null;
+    if (!by.targetable() or !by.visibleTo(e.team) or !self.hostile(e, by) or !mayAttack(e, by)) return null;
+    return by.id;
 }
 
 /// Whether `e`'s team sees `t` now. CraftProcess::Valid_Target
@@ -234,17 +284,28 @@ pub fn mayFireAt(self: *const World, e: *const Entity, t: *const Entity) bool {
     return e.attack_ordered and e.team >= 0 and e.team < economy.max_teams and self.ai[@intCast(e.team)] != null;
 }
 
-/// The nearest hostile target the team sees within `r` (CraftProcess::
-/// Nearest_Enemy_Within 0x43ad60).
-pub fn nearestTarget(self: *World, e: *const Entity, r: Reach) ?u32 {
+/// CombatSituation::Assess (0x42e1e4): `attackPower` over the shields
+/// left (at least 1). Strong ships without shields come first, unarmed
+/// ones last; neither distance nor hull counts.
+pub fn targetScore(t: *const Entity) f32 {
+    const power = if (t.object_type) |x| x.attack_power else 0;
+    return power / @max(t.shields, 1);
+}
+
+/// The hostile target worth most that the team sees within `r`; of equal
+/// ones the nearest (the original: the first in its map squares).
+pub fn bestTarget(self: *World, e: *const Entity, r: Reach) ?u32 {
     var best: ?u32 = null;
+    var best_score: f32 = -1;
     var best_d: f32 = std.math.floatMax(f32);
     for (self.entities.items) |*o| {
-        if (!o.targetable() or !self.hostile(e, o) or !self.teamSees(e, o)) continue;
+        if (!o.targetable() or !self.hostile(e, o) or !mayAttack(e, o) or !self.teamSees(e, o)) continue;
         if (edgeDistance(e, r.centre, o) > r.radius) continue;
+        const score = targetScore(o);
         const d = distance(e.position, o.position);
-        if (d < best_d) {
+        if (score > best_score or (score == best_score and d < best_d)) {
             best = o.id;
+            best_score = score;
             best_d = d;
         }
     }
@@ -256,6 +317,8 @@ pub fn nearestTarget(self: *World, e: *const Entity, r: Reach) ?u32 {
 pub fn edgeDistance(e: *const Entity, centre: [3]f32, t: *const Entity) f32 {
     return distance(centre, t.position) - radiusOf(e) - radiusOf(t);
 }
+
+const return_fire_seconds = 15;
 
 pub const Reach = struct { centre: [3]f32, radius: f32 };
 
@@ -277,7 +340,9 @@ pub fn targetReach(self: *World, e: *const Entity) ?Reach {
         .decommission, .transport, .repair, .mend, .wormhole, .colonize, .special => return .{ .centre = e.position, .radius = range },
         else => {},
     }
-    if (e.alert == .red and mobile) switch (e.move_autonomy) {
+    // A ship under way fires at what it passes. (The original may pick a
+    // target it cannot reach here, and then holds its fire.)
+    if (e.alert == .red and mobile and free(e)) switch (e.move_autonomy) {
         .low => {},
         .medium => return .{ .centre = e.post orelse e.position, .radius = @min(medium_autonomy_tether + range, scan + medium_autonomy_tether) },
         .high => return .{ .centre = e.position, .radius = scan },
@@ -590,9 +655,13 @@ pub fn fireWeapons(self: *World, e: *Entity) void {
     const weapons = e.weapons();
     for (e.cooldowns[0..weapons.len]) |*c| c.* = @max(c.* - dt, 0);
     var t = self.get(e.attack orelse return).?;
-    // An ordered target out of sight: at the nearest enemy in range
+    // CraftProcess::Fire_At_Regular (0x43af94): on yellow alert only
+    // ordered targets, unless hit in the last 15 s.
+    if (e.alert == .yellow and !e.attack_ordered and
+        (e.last_hit_tick == 0 or self.tick - e.last_hit_tick > return_fire_seconds * tick_rate)) return;
+    // An ordered target out of sight: at the best enemy in range
     // instead, if any.
-    if (!self.mayFireAt(e, t)) t = self.get(self.nearestTarget(e, .{ .centre = e.position, .radius = e.maxRange() }) orelse return).?;
+    if (!self.mayFireAt(e, t)) t = self.get(self.bestTarget(e, .{ .centre = e.position, .radius = e.maxRange() }) orelse return).?;
     // Weapon::mAbleToHit (0x66f8c0): in range when within the weapon's
     // range plus both bounding radii.
     const d = distance(e.position, t.position) - radiusOf(e) - radiusOf(t);

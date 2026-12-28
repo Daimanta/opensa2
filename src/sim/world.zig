@@ -1853,7 +1853,8 @@ pub const World = struct {
     pub const Reach = combat_mod.Reach;
     pub const teamSees = combat_mod.teamSees;
     pub const mayFireAt = combat_mod.mayFireAt;
-    pub const nearestTarget = combat_mod.nearestTarget;
+    pub const bestTarget = combat_mod.bestTarget;
+    pub const targetScore = combat_mod.targetScore;
     pub const updateTarget = combat_mod.updateTarget;
     pub const edgeDistance = combat_mod.edgeDistance;
     pub const targetReach = combat_mod.targetReach;
@@ -2648,7 +2649,7 @@ test "golden hash: identical on every OS" {
     // The same simulation must produce exactly this state hash on every
     // platform (CI runs this test on Linux, Windows and macOS). If a
     // deliberate change to the simulation alters it, update the value.
-    try testing.expectEqual(@as(u64, 10485757799263937999), try goldenScenario(testing.allocator));
+    try testing.expectEqual(@as(u64, 12916183697635158868), try goldenScenario(testing.allocator));
 }
 
 test "artillery: the shell lands where the target was and its shockwave does the damage" {
@@ -3670,7 +3671,8 @@ test "alert and movement autonomy decide who fires and who gives chase" {
     const Case = struct { alert: Alert, autonomy: Autonomy, distance: f32, hit: bool };
     const cases = [_]Case{
         .{ .alert = .green, .autonomy = .high, .distance = 300, .hit = false },
-        .{ .alert = .yellow, .autonomy = .high, .distance = 300, .hit = true },
+        .{ .alert = .yellow, .autonomy = .high, .distance = 300, .hit = false },
+        .{ .alert = .red, .autonomy = .low, .distance = 300, .hit = true },
         .{ .alert = .yellow, .autonomy = .high, .distance = 700, .hit = false },
         .{ .alert = .red, .autonomy = .low, .distance = 700, .hit = false },
         .{ .alert = .red, .autonomy = .medium, .distance = 700, .hit = true },
@@ -3687,6 +3689,68 @@ test "alert and movement autonomy decide who fires and who gives chase" {
         for (0..200) |_| w.step();
         const hit = w.get(b).?.health < 100 or w.get(b).?.shields < 100;
         try testing.expectEqual(c.hit, hit);
+    }
+}
+
+test "target priority: attack power over shields, not distance" {
+    const gun: types.Weapon = .{ .odf = "gun", .range = 500, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 0.001, .speed = 1e6 } };
+    const weapons = [_]types.Weapon{gun};
+    const turret: ObjectType = .{ .odf = "turret", .kind = .starbase, .max_health = 100, .weapons = &weapons, .range_scan = 1200 };
+    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 100, .weapons = &weapons, .range_scan = 1200, .movement = .{ .max_speed = 1, .accel = 1, .turn_rate = 3 } };
+    const freighter: ObjectType = .{ .odf = "freighter", .kind = .ship, .max_health = 1000 };
+    const scout: ObjectType = .{ .odf = "scout", .kind = .ship, .max_health = 1000, .attack_power = 0.1 };
+    const battleship: ObjectType = .{ .odf = "battleship", .kind = .ship, .max_health = 1000, .attack_power = 1 };
+    var w = World.init(testing.allocator, 3);
+    defer w.deinit();
+    const a = try w.spawn(makeEntity(&armed, 1, .{ 0, 0, 0 }, 0, "a"));
+    const fixed = try w.spawn(makeEntity(&turret, 1, .{ 0, 0, 0 }, 0, "t"));
+    _ = try w.spawn(makeEntity(&freighter, 2, .{ 0, 0, 100 }, 0, "f"));
+    const weak = try w.spawn(makeEntity(&scout, 2, .{ 0, 0, 200 }, 0, "s"));
+    const big = try w.spawn(makeEntity(&battleship, 2, .{ 0, 0, 400 }, 0, "b"));
+    w.get(weak).?.shields = 0;
+    for (0..2) |_| {
+        w.get(big).?.shields = 500;
+        w.step();
+    }
+    // 0.1 / 1 beats 1 / 500, and both the nearer freighter.
+    try testing.expectEqual(@as(?u32, weak), w.get(a).?.attack);
+    // Once its shields fail, a ship on red alert turns to the battleship;
+    // a station keeps the target it has.
+    for (0..3 * tick_rate) |_| {
+        w.get(big).?.shields = 0;
+        w.step();
+    }
+    try testing.expectEqual(@as(?u32, big), w.get(a).?.attack);
+    try testing.expectEqual(@as(?u32, weak), w.get(fixed).?.attack);
+}
+
+test "yellow alert: fires back only; idle ships go after who hits a friend" {
+    const gun: types.Weapon = .{ .odf = "gun", .range = 300, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 1, .speed = 1e6 } };
+    const weapons = [_]types.Weapon{gun};
+    const armed: ObjectType = .{ .odf = "armed", .kind = .ship, .max_health = 1000, .weapons = &weapons, .range_scan = 1200, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const hull: ObjectType = .{ .odf = "hull", .kind = .ship, .max_health = 1000 };
+    for ([_]Alert{ .green, .yellow }) |alert| {
+        var w = World.init(testing.allocator, 3);
+        defer w.deinit();
+        const a = try w.spawn(makeEntity(&armed, 1, .{ 0, 0, 0 }, 0, "a"));
+        const foe = try w.spawn(makeEntity(&hull, 2, .{ 0, 0, 200 }, 0, "b"));
+        const friend = try w.spawn(makeEntity(&hull, 1, .{ 600, 0, 0 }, 0, "c"));
+        const raider = try w.spawn(makeEntity(&hull, 2, .{ 900, 0, 0 }, 0, "d"));
+        w.setAlert(a, alert);
+        for (0..5 * tick_rate) |_| w.step();
+        try testing.expectEqual(@as(f32, 1000), w.get(foe).?.health);
+        // Hit itself, it fires at what is in range.
+        w.get(a).?.last_hit_tick = w.tick;
+        w.get(a).?.last_attacker = foe;
+        for (0..3 * tick_rate) |_| w.step();
+        try testing.expectEqual(alert == .yellow, w.get(foe).?.health < 1000);
+        // A friend hit: after the raider, out of weapon range.
+        w.destroy(w.get(foe).?);
+        for (0..tick_rate) |_| w.step();
+        w.get(friend).?.last_hit_tick = w.tick;
+        w.get(friend).?.last_attacker = raider;
+        for (0..15 * tick_rate) |_| w.step();
+        try testing.expectEqual(alert == .yellow, w.get(raider).?.health < 1000);
     }
 }
 

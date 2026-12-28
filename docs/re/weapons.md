@@ -271,6 +271,31 @@ Order: shield generator, engines, weapons, life support, sensors.
 - opensa2 measures both keeping and choosing targets between the hulls,
   as firing already did (Weapon::mAbleToHit).
 
+## Choosing a target (CombatSituation::Assess 0x42dbc0)
+
+- Every 2 s (0x6ae8e8), or when a stored craft has died, a craft looks at
+  all crafts within the larger of its scan range and its weapon range.
+  The candidate (+0x50) is the enemy with the highest
+  **`attackPower` / shields left** (craft +0x1c8; shields under 1 count
+  as 1; 0x42e1e4). Distance and hull do not count; of equal ones the
+  first found wins. Unarmed crafts (`attackPower` 0) come last.
+- **Red alert** (0), attacking without an ordered target:
+  ChooseAValidTarget (0x43a859) takes the candidate each time, so ships
+  switch, for example to one whose shields have just failed.
+- **Everything else** (yellow alert, moving, guarding, hunting, stations)
+  keeps its target while it is valid and in weapon range
+  (Update_Who_To_Fire_At 0x43abe0).
+- **Yellow alert** (1): Fire_At_Regular (0x43af94) fires at a target that
+  was not ordered only when the craft was hit in the last 15 s.
+- **Going to help** (CraftProcess::Stop): on red alert an idle craft
+  without a target attacks who hit it in the last second (0x434488); on
+  yellow and red also who hit it or a friend within its scanner range
+  (AlliesEngagedInCombat 0x433fe0). Both are attack orders.
+- opensa2: `targetScore`, `bestTarget`, `chooseTarget`, `provoker` in
+  combat.zig. Differences: ties go to the nearest; a craft that cannot or
+  may not go after a target chooses within weapon range only (the
+  original can pick one out of reach and then holds its fire).
+
 ## Attacking from under cloak
 
 - A fully cloaked craft does not fire (Craft::FireAtRegular 0x4c3262)
