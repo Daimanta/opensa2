@@ -319,6 +319,11 @@ pub fn updateBuild(self: *World, e: *Entity) void {
     const fx = fmath.sin(e.heading);
     const fz = fmath.cos(e.heading);
     var n = makeEntity(t, e.team, .{ e.position[0] + fx * 200, e.position[1], e.position[2] + fz * 200 }, e.heading, "built");
+    // Producer::FinishBuild (0x4b9139): the builder's alert and both
+    // autonomies.
+    n.alert = e.alert;
+    n.move_autonomy = e.move_autonomy;
+    n.special_autonomy = e.special_autonomy;
     if (t.research_pod) {
         // ResearchStation::CreatePod: on the first free pod hardpoint,
         // attached to the station.

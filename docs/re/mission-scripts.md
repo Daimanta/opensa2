@@ -142,10 +142,15 @@ game's one `ScreenFade` (`g_screenFade`):
   `AudioMessage(script, wav, no_wait)` and `CineractiveStart(script,
   no_wait)` follow the same rule (the message, or the cineractive until
   it ends, holds the script).
-- Any fade, finished or still pending, is cleared when the cineractive
-  ends (playtest: the level shows after fed02's intro, which ends on a
-  fade-out, and skipping the intro leaves no fade-out to come; the code
-  doing it is not found).
+- **Only cutscenes show and run a fade.** `ScreenFade` adds itself to the
+  display list of view 2 alone (0x507506); `RenderAll` and `SimulateAll`
+  go through the list of the current view (`View_Record`, 0x76b610), which
+  `Cineractive`'s constructor sets to 2 (0x64b6ef) and its destructor sets
+  back. So the level shows after fed02's intro, which ends on a fade-out,
+  and fed05's `TimeToFade` timer, which runs on after the player skips the
+  intro, does not turn the game black.
+- opensa2 also drops a fade that is left when the cineractive ends; the
+  original keeps it, standing still, for the next cutscene.
 - `FadeRemove` clears it at once; loading a saved game does too.
 
 `CineractiveEnd` itself (the game's code) does not touch the fade; see

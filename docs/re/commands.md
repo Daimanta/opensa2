@@ -29,7 +29,10 @@ Recrew, Transport and the build menu (its shield). It has no orders menu
 | Movement autonomy (`MOVE_LOW/MED/HIGH`) | low, medium, high | on red alert: low stays put; medium chases within 400 of its post; high anywhere it can see (`rangeScan`) | 400: game (`CraftProcess::sk_MEDIUM_AUTONOMY_TETHER_DISTANCE`) |
 | Special weapon autonomy (`SPECIAL_WEAPON_AUTONOMY_*`) | none, medium, high | high: offensive specials at the current target whenever ready, regeneration below half hull; medium: only at a commanded target or below half hull; self-destruct, cloak, speed boost and cloak detection never on their own | guess |
 
-Defaults: red alert, medium movement and special weapon autonomy (guess).
+Defaults (CraftProcess's constructor 0x42e5c0): red alert, medium movement
+and **no** special weapon autonomy; computer players' craft have both
+autonomies high (Init 0x42f7ee; opensa2: the special weapons only). A
+Producer gives new craft its own three settings (FinishBuild 0x4b9139).
 
 A ship's **post** is where it stands when idle; after chasing on its own
 it returns there. A goal counts as reached within 30
@@ -217,13 +220,17 @@ opensa2 takes the order from any distance and flies the ship in.
   to its previous command. In opensa2 the attack simply ends.
 - `Handle_New_Command` (0x430efc) turns an attack order (AiCommand 6)
   into a capture for crafts with class ability 0x100000 (assault ships)
-  when they are computer controlled or on yellow or red alert. So the
-  computer players' assault ships always board, and the player's do when
-  not on green alert.
-- With no target, a yellow-alert craft only carries on with more than
-  half its crew (crew / full crew > 0.5), unless it is computer
-  controlled or on red alert. opensa2 ends the capture when its target
-  is gone.
+  when they are computer controlled or their **special weapon autonomy**
+  (+0x1c; the alert is +0x18) is medium or high. So the computer players'
+  assault ships always board; the player's only with that setting on.
+- This holds for attacks the craft orders itself too: `Stop` sends an
+  idle craft on red alert with a target, or one going to help, an attack
+  order. Without an ordered target `TransportAttack` boards the current
+  one, on medium autonomy only with more than half its crew (0x437edc).
+- `AITransporter` (0x438260) could let a computer player's other crafts
+  board an enemy below a quarter of its crew, but its switch (AI_Team
+  +0xc) is 0 from the constructor on and nothing sets it. Its other half
+  (+0xb, on) crews friends below `crewRedStatus`; not done in opensa2.
 
 ## Formations
 

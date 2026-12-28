@@ -547,7 +547,9 @@ pub const Entity = struct {
     warp_ordered: bool = false,
     alert: Alert = .red,
     move_autonomy: Autonomy = .medium,
-    special_autonomy: SpecialAutonomy = .medium,
+    /// Off until the player turns it on (CraftProcess's constructor
+    /// 0x42e5f3); computer players' craft have it high.
+    special_autonomy: SpecialAutonomy = .none,
     /// Standing order and its target (entity id) or points.
     duty: Duty = .none,
     duty_target: u32 = 0,
@@ -1477,7 +1479,7 @@ pub const World = struct {
         // GameObject::Init: objects made inside the map are kept on it.
         if (self.bounds) |b| copy.force_onto_map = copy.position[0] >= b[0][0] and copy.position[0] <= b[1][0] and copy.position[2] >= b[0][2] and copy.position[2] <= b[1][2];
         self.next_id += 1;
-        if (!self.auto_special) copy.special_autonomy = .none;
+        if (!self.auto_special) copy.special_autonomy = .none else if (self.isComputer(e.team)) copy.special_autonomy = .high;
         // GameObject::InitializeGeometry: the class's `animation`.
         if (copy.object_type) |t| copy.anim = .{ .mode = switch (t.animation) {
             1 => .once,
@@ -1799,6 +1801,8 @@ pub const World = struct {
     pub const setAlert = orders_mod.setAlert;
     pub const setMoveAutonomy = orders_mod.setMoveAutonomy;
     pub const setSpecialAutonomy = orders_mod.setSpecialAutonomy;
+    pub const isComputer = orders_mod.isComputer;
+    pub const setComputer = orders_mod.setComputer;
     pub const startDuty = orders_mod.startDuty;
     pub const orderGuard = orders_mod.orderGuard;
     pub const orderPatrol = orders_mod.orderPatrol;
@@ -3856,7 +3860,7 @@ test "transport reinforces friends and captures an enemy with its shields down; 
     try testing.expect(w.teams[1].crew < 0.1);
 }
 
-test "capture: approach, beam while the shields are down, end once taken; assault attacks capture off green alert" {
+test "capture: approach, beam while the shields are down, end once taken; assault attacks capture by special weapon autonomy" {
     const assault: ObjectType = .{ .odf = "assault", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 100, .costs = .{ .crew = 100 }, .assault = true, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
     const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 100, .costs = .{ .crew = 100 } };
     var w = World.init(testing.allocator, 5);
@@ -3882,17 +3886,71 @@ test "capture: approach, beam while the shields are down, end once taken; assaul
     // sender would drop below its red crew level.
     try testing.expect(w.get(foe).?.crew > 30);
     try testing.expectEqual(Duty.none, w.get(a).?.duty);
-    // An assault ship's attack order is a capture on yellow or red alert
-    // (or for a computer player), a plain attack on green.
+    // An assault ship's attack order is a capture with special weapon
+    // autonomy (or for a computer player), whatever the alert.
     const foe2 = try w.spawn(makeEntity(&ship, 2, .{ 0, 0, -800 }, 0, "e2"));
     const gun: ObjectType = .{ .odf = "gun", .kind = .ship, .max_health = 100, .max_crew = 100, .assault = true, .weapons = &.{.{ .odf = "w", .range = 400 }} };
     const b = try w.spawn(makeEntity(&gun, 1, .{ 500, 0, 0 }, 0, "b"));
-    w.setAlert(b, .green);
     w.orderAttack(b, foe2);
     try testing.expect(!w.get(b).?.capture);
-    w.setAlert(b, .red);
+    w.setAlert(b, .green);
+    w.setSpecialAutonomy(b, .medium);
     w.orderAttack(b, foe2);
     try testing.expect(w.get(b).?.capture);
+}
+
+test "assault ships board on their own only with special weapon autonomy" {
+    const gun = [_]types.Weapon{.{ .odf = "w", .range = 400, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 0.001, .speed = 1e6 } }};
+    const assault: ObjectType = .{ .odf = "assault", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 100, .costs = .{ .crew = 100 }, .assault = true, .weapons = &gun, .range_scan = 900, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const ship: ObjectType = .{ .odf = "ship", .kind = .ship, .race = "federation", .max_health = 100, .max_crew = 100, .costs = .{ .crew = 100 } };
+    const Case = struct { sw: SpecialAutonomy = .none, crew: f32 = 100, alert: Alert = .red, computer: bool = false, taken: bool };
+    for ([_]Case{
+        .{ .taken = false },
+        .{ .sw = .medium, .taken = true },
+        .{ .sw = .medium, .crew = 45, .taken = false },
+        .{ .sw = .high, .crew = 45, .taken = true },
+        .{ .sw = .high, .alert = .yellow, .taken = false },
+        .{ .computer = true, .taken = true },
+    }) |c| {
+        var w = World.init(testing.allocator, 5);
+        defer w.deinit();
+        w.ai_paused = true;
+        if (c.computer) w.setComputer(1, .{});
+        const a = try w.spawn(makeEntity(&assault, 1, .{ 0, 0, 0 }, 0, "a"));
+        const foe = try w.spawn(makeEntity(&ship, 2, .{ 0, 0, 600 }, 0, "e"));
+        try testing.expectEqual(if (c.computer) SpecialAutonomy.high else .none, w.get(a).?.special_autonomy);
+        if (!c.computer) w.setSpecialAutonomy(a, c.sw);
+        w.setAlert(a, c.alert);
+        w.get(a).?.crew = c.crew;
+        w.get(foe).?.crew = 5;
+        w.get(foe).?.shields = 0;
+        for (0..30 * tick_rate) |_| w.step();
+        try testing.expectEqual(@as(i32, if (c.taken) 1 else 2), w.get(foe).?.team);
+        // Taken, it is no target any more, and gets a crew.
+        if (c.taken) {
+            try testing.expect(w.get(a).?.attack == null);
+            if (c.crew == 100) try testing.expect(w.get(foe).?.crew > 20);
+        }
+    }
+}
+
+test "new ships take over their yard's alert and autonomies" {
+    const ship: ObjectType = .{ .odf = "s", .kind = .ship, .max_health = 100, .build_time = 1, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    const yard: ObjectType = .{ .odf = "y", .kind = .shipyard, .max_health = 100 };
+    var w = World.init(testing.allocator, 5);
+    defer w.deinit();
+    const y = try w.spawn(makeEntity(&yard, 1, .{ 0, 0, 0 }, 0, "y"));
+    w.setAlert(y, .yellow);
+    w.setMoveAutonomy(y, .low);
+    w.setSpecialAutonomy(y, .high);
+    w.get(y).?.queue[0] = &ship;
+    w.get(y).?.build_paid = true;
+    for (0..5 * tick_rate) |_| w.step();
+    try testing.expectEqual(@as(usize, 2), w.entities.items.len);
+    const n = w.entities.items[1];
+    try testing.expectEqual(Alert.yellow, n.alert);
+    try testing.expectEqual(Autonomy.low, n.move_autonomy);
+    try testing.expectEqual(SpecialAutonomy.high, n.special_autonomy);
 }
 
 test "transporters: races that cannot be commandeered or commandeer" {

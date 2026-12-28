@@ -343,7 +343,7 @@ pub fn drawMission(run: *MissionRun, w: f32, h: f32) void {
     if (white) |wt| {
         // Cutscenes fill the window: the original has no letterbox (it
         // only pillarboxes to 4:3, which we leave out for wide screens).
-        if (p.fade > 0.001) state.hud_ui.fillWindow(wt, 0, 0, w, h, .{ 0, 0, 0, p.fade });
+        if (p.darkness() > 0.001) state.hud_ui.fillWindow(wt, 0, 0, w, h, .{ 0, 0, 0, p.darkness() });
     }
     // Texts (ShowTitle / ShowSubtitle): script coordinates on the game's
     // 1600x1200 2D screen, x -1 = centred (the game uses

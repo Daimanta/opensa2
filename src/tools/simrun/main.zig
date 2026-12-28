@@ -119,7 +119,7 @@ pub fn main(init: std.process.Init) !void {
             world.aips = &aip_lib;
             // Player 1 as a medium computer player too.
             if (ai_all) {
-                world.ai[1] = .{ .difficulty = ps[0].difficulty, .race = sim.ai.raceIndex(ps[0].race), .style = ps[0].style };
+                world.setComputer(1, .{ .difficulty = ps[0].difficulty, .race = sim.ai.raceIndex(ps[0].race), .style = ps[0].style });
                 handicap.apply(&world, 1, ps[0].difficulty, 1, 1);
             }
             // SIMRUN_STYLE=opensa2: every computer player is ours.

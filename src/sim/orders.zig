@@ -8,6 +8,8 @@ const world = @import("world.zig");
 const World = world.World;
 const Allocator = std.mem.Allocator;
 const types = @import("types.zig");
+const economy = @import("economy.zig");
+const ai = @import("ai.zig");
 const Alert = world.Alert;
 const Autonomy = world.Autonomy;
 const Duty = world.Duty;
@@ -309,6 +311,20 @@ pub fn setMoveAutonomy(self: *World, id: u32, a: Autonomy) void {
 pub fn setSpecialAutonomy(self: *World, id: u32, a: SpecialAutonomy) void {
     if (!self.auto_special) return;
     if (self.get(id)) |e| e.special_autonomy = a;
+}
+
+/// Whether a computer player runs the team.
+pub fn isComputer(self: *const World, team: i32) bool {
+    return team >= 0 and team < economy.max_teams and self.ai[@intCast(team)] != null;
+}
+
+/// Gives a team a computer player. Its craft use their special weapons
+/// freely (CraftProcess::Init 0x42f7ee), later ones from `spawn`.
+pub fn setComputer(self: *World, team: usize, state: ai.State) void {
+    if (self.ai[team] == null and self.auto_special) for (self.entities.items) |*e| {
+        if (e.team == @as(i32, @intCast(team))) e.special_autonomy = .high;
+    };
+    self.ai[team] = state;
 }
 
 /// Clears what a ship is doing and gives it standing order `d`.

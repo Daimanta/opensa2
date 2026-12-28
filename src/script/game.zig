@@ -267,7 +267,10 @@ pub const Presentation = struct {
             }
             i += 1;
         }
-        if (self.fade_running) {
+        // ScreenFade is on the display list of the cutscene view only
+        // (AddView(2) in its constructor, 0x507506): between cutscenes a
+        // fade stands still and is not drawn.
+        if (self.fade_running and self.cineractive) {
             if (self.fade_delay > 0) {
                 self.fade_delay -= dt;
             } else {
@@ -276,6 +279,11 @@ pub const Presentation = struct {
                 if (self.fade == self.fade_target) self.fade_running = false;
             }
         }
+    }
+
+    /// How dark the screen is: only cutscenes show a fade.
+    pub fn darkness(self: *const Presentation) f32 {
+        return if (self.cineractive) self.fade else 0;
     }
 
     fn updateRest(self: *Presentation, dt: f32) void {
@@ -1016,7 +1024,7 @@ pub const Game = struct {
             if (self.assets) |x| if (x.aip(a, str(args[1]) orelse "")) |src| {
                 if (aip.parse(a, src)) |plan| self.plans[t].merge(a, plan) catch {} else |_| {}
             };
-            if (self.world.ai[t] == null) self.world.ai[t] = .{};
+            if (self.world.ai[t] == null) self.world.setComputer(t, .{});
             self.world.ai[t].?.plan = &self.plans[t];
             return 0;
         }
@@ -1355,9 +1363,10 @@ pub const Game = struct {
             p.shot = null;
             // No fade outlasts the cineractive, finished or pending: the
             // level shows when it ends, also when the player skips it
-            // with a fade-out still to come (fed02; playtest; the code
-            // doing this is not found yet). A script waiting for the fade
-            // is let go.
+            // with a fade-out still to come (fed02). In the original the
+            // fade is only drawn in the cutscene view, and stands still
+            // until the next one; we drop it, and let a script waiting
+            // for it go.
             p.fade = 0;
             p.fade_target = 0;
             p.fade_delay = 0;
@@ -1944,12 +1953,19 @@ test "presentation: texts, fades, shots" {
         _ = g.callOverload("CineractiveShot", "?CineractiveShot@ScriptInterfaceImp@@UAEXPADMH@Z", &shot);
         try testing.expectEqual(@as(?f32, 5), p.shot.?.seconds());
     }
+    // A fade-out outside a cutscene (the player skipped fed05's intro
+    // before the script's fade timer ran out) neither runs nor shows.
     var fade = [_]u32{ 0, @bitCast(@as(f32, 2)), 0, 0, 0 };
+    _ = g.callOverload("FadeOut", "?FadeOut@ScriptInterfaceImp@@UAEXPAVscript@@MMM_N@Z", &fade);
+    p.update(5);
+    try testing.expectEqual(@as(f32, 0), p.darkness());
+    try testing.expectEqual(@as(f32, 0), p.fade);
+    p.cineractive = true;
     _ = g.callOverload("FadeOut", "?FadeOut@ScriptInterfaceImp@@UAEXPAVscript@@MMM_N@Z", &fade);
     p.update(1);
     try testing.expectEqual(@as(f32, 0.5), p.fade);
     p.update(5);
-    try testing.expectEqual(@as(f32, 1), p.fade);
+    try testing.expectEqual(@as(f32, 1), p.darkness());
     // A delayed fade-out starts clear and stays clear until the delay ends.
     var later = [_]u32{ 0, @bitCast(@as(f32, 2)), @bitCast(@as(f32, 3)), 0, 0 };
     _ = g.callOverload("FadeOut", "?FadeOut@ScriptInterfaceImp@@UAEXPAVscript@@MMM_N@Z", &later);

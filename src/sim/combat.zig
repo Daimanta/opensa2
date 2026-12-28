@@ -65,13 +65,23 @@ pub fn orderAttack(self: *World, id: u32, target_id: u32) void {
 
 /// CraftProcess::Handle_New_Command (0x430efc): an attack order by an
 /// assault ship (class ability 0x100000, the ODF's `assault = 1`)
-/// becomes a capture when its team is a computer player or it is on
-/// yellow or red alert.
+/// becomes a capture when its team is a computer player or its special
+/// weapon autonomy (CraftProcess +0x1c) is medium or high.
 pub fn attackCaptures(self: *const World, e: *const Entity, t: *const Entity) bool {
     const et = e.object_type orelse return false;
     if (!et.assault or t.team == e.team) return false;
-    const ai_team = e.team >= 0 and e.team < economy.max_teams and self.ai[@intCast(e.team)] != null;
-    return ai_team or e.alert != .green;
+    return self.isComputer(e.team) or e.special_autonomy != .none;
+}
+
+/// Whether an attack the ship started itself is a capture: an idle
+/// assault ship on red alert orders itself to attack (CraftProcess::Stop
+/// 0x43447c), which becomes a capture like any attack order. On medium
+/// autonomy only with more than half its crew (TransportAttack 0x437edc).
+fn capturesOnItsOwn(self: *const World, e: *const Entity, t: *const Entity) bool {
+    if (e.alert != .red or e.duty != .none or !free(e) or !self.attackCaptures(e, t)) return false;
+    if (self.isComputer(e.team) or e.special_autonomy == .high) return true;
+    const full = maxCrew(e);
+    return full <= 0 or e.crew / full > 0.5;
 }
 
 /// The capture order (capture.odf, TRANSPORT_ATTACK): attack `target_id`
@@ -103,16 +113,13 @@ pub fn orderCapture(self: *World, id: u32, target_id: u32) void {
 pub fn updateCapture(self: *World, e: *Entity) void {
     const was_beaming = e.beaming;
     e.beaming = false;
-    if (!e.capture) return;
     const id = e.attack orelse {
         e.capture = false;
         return;
     };
-    if (!e.attack_ordered) {
-        e.capture = false;
-        return;
-    }
     const t = self.get(id).?;
+    if (!e.attack_ordered) e.capture = was_beaming or capturesOnItsOwn(self, e, t);
+    if (!e.capture) return;
     const friendly = t.team == e.team or (t.team > 0 and t.team < economy.max_teams and e.team > 0 and e.team < economy.max_teams and self.allied[@intCast(e.team)][@intCast(t.team)]);
     if (friendly) {
         e.capture = false;
@@ -209,7 +216,10 @@ fn chooseTarget(self: *World, e: *Entity) void {
         if (!t.targetable() or !t.visibleTo(e.team)) {
             e.attack = null;
             e.attack_ordered = false;
-        } else if (!e.attack_ordered and t.crewless()) {
+        } else if (!e.attack_ordered and (t.crewless() or !self.hostile(e, t))) {
+            // (One it is just taking is left to updateCapture, which goes
+            // on crewing it.)
+            if (e.beaming and t.team == e.team) return;
             e.attack = null;
         } else if (e.attack_ordered) {
             return;
@@ -231,6 +241,7 @@ fn chooseTarget(self: *World, e: *Entity) void {
     if (e.attack == null) if (provoker(self, e)) |by| {
         e.attack = by;
         e.attack_ordered = true;
+        e.capture = self.attackCaptures(e, self.get(by).?);
     };
 }
 
@@ -363,7 +374,7 @@ pub fn pursue(self: *World, e: *Entity) void {
     }
     // Obeying a move order.
     if (e.goal != null and !e.self_goal) return;
-    if (e.retreating) return;
+    if (e.retreating or e.beaming) return;
     const chases = e.duty == .hunt or e.duty == .guard or e.duty == .patrol or
         (e.alert == .red and e.move_autonomy != .low);
     if (e.attack) |id| {

@@ -172,7 +172,7 @@ pub fn main(init: std.process.Init) !void {
                     }
                     skip = null;
                 };
-                if (trace != null) std.debug.print("  fade {d:.1}s {d:.2}{s}\n", .{ m.engine().time, game.presentation.fade, if (game.presentation.cineractive) " cine" else "" });
+                if (trace != null) std.debug.print("  fade {d:.1}s {d:.2}{s}\n", .{ m.engine().time, game.presentation.darkness(), if (game.presentation.cineractive) " cine" else "" });
                 // Headless: nobody to press Enter; show what would be
                 // shown or played.
                 const p = &game.presentation;
