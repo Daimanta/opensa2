@@ -103,8 +103,12 @@ and patrol.
 - **Wormholes** (`wormhole_obj`; `Wormhole::Simulate`, `StuffCraft`,
   `TransportCraft`, `mOpen`/`mClose`): in a map each wormhole names its
   partner by the partner's saved handle (the first u32 of its class data
-  in the BZN); scripts link them with `LinkWormholes` and send ships with
-  `StuffIntoWormhole`. A ship ordered onto a linked wormhole flies to its
+  in the BZN); scripts link them with `LinkWormholes`.
+  `StuffIntoWormhole(wormhole, ship)` (0x454d70, `StuffCraft` 0x4a6d90)
+  puts a ship straight inside: it is moved off the map (-10000, -10000),
+  both mouths open, and it comes out of that same mouth, straight ahead
+  (`mSimulateOpenWormhole` 0x4a7440: one ship at a time, in order, while
+  nothing goes through either mouth). fed06's reinforcements arrive so. A ship ordered onto a linked wormhole flies to its
   mouth and waits; the mouth opens over `AnimationTime` (2 s), the ship
   comes out beyond the partner's radius, and the mouth closes again after
   `AnimationTime` with no ship waiting (the closing delay is a guess). The

@@ -1142,8 +1142,8 @@ pub const Game = struct {
             return 0;
         }
         if (eql(u8, name, "StuffIntoWormhole")) {
-            // (ship, wormhole)
-            self.world.orderWormhole(h, args[1]);
+            // (wormhole, ship), 0x454d70: the ship comes out of it.
+            self.world.stuffIntoWormhole(args[1], h);
             return 0;
         }
         if (eql(u8, name, "Stop")) {

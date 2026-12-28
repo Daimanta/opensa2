@@ -185,7 +185,7 @@ What each call does in Armada2.exe (ScriptInterfaceImp), and what we do:
 | DisableSave / EnableSave | byte read by SaveGameEnabled | `presentation.save_enabled` |
 | SetClippingDistance(f) | global read only by the Cineractive constructor (cutscene far clip) | nothing |
 | MuteSounds(f) | AudioManager +0xc, a volume scale for sound effects (fed01: 0, 0.2, 0.5, 1) | `presentation.sound_scale`, scales untagged sounds |
-| Starfield_Load_Background_Geometry(name) | loads background geometry | the viewer rebuilds the sky |
+| Starfield_Load_Background_Geometry(name) | loads background geometry (fed06: `mbgborg.sod`, green, after the intro) | the viewer rebuilds the sky |
 | PlayCinematicMovie(script, file, ?, no_wait) | movie player; holds the script unless no_wait | no movie playback: counts as ended |
 | SetCanBeDecommissioned(h, b) | Craft +0x225 (default on), read by Craft::GetIsEnabled and CraftProcess::CheckCanHandleNewCommand | `can_decommission`: no order, no button |
 | ButItCanBeDerelicted(h, b) | Craft +0x224; Craft::DamageAlloc and CheckDerelict skip ships with CraftCannotDie (+0x182) unless it is set | `derelictable`: a ship that cannot die keeps crew and systems unless it is set |

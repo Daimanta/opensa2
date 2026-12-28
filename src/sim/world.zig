@@ -2068,6 +2068,9 @@ pub const World = struct {
     pub const setWormholeTeam = wormholes_mod.setWormholeTeam;
     pub const isWormhole = wormholes_mod.isWormhole;
     pub const orderWormhole = wormholes_mod.orderWormhole;
+    pub const stuffIntoWormhole = wormholes_mod.stuffIntoWormhole;
+    pub const stuffed_stage = wormholes_mod.stuffed_stage;
+    pub const moveAfterWormhole = wormholes_mod.moveAfterWormhole;
     pub const wormholeRoute = wormholes_mod.wormholeRoute;
     pub const wormholeEntry = wormholes_mod.wormholeEntry;
     pub const wormholeSpline = wormholes_mod.wormholeSpline;
@@ -4365,6 +4368,47 @@ test "black hole: pulls along a ship's heading and destroys it at the event radi
     try testing.expect(World.distance(w.get(parked).?.position, .{ 0, 0, -350 }) < 1);
     try testing.expect(w.get(edge).?.alive);
     try testing.expect(World.distance(w.get(edge).?.position, .{ 2000, 0, 0 }) < 5);
+}
+
+test "wormholes: stuffed ships come out of that mouth one at a time" {
+    const hole: ObjectType = .{ .odf = "worm", .kind = .wormhole, .radius = 50, .wormhole_time = 1 };
+    const ship: ObjectType = .{ .odf = "s", .kind = .ship, .radius = 10, .max_health = 100, .movement = .{ .max_speed = 100, .accel = 2, .turn_rate = 3 } };
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    const in = try w.spawn(makeEntity(&hole, 0, .{ 0, 0, 0 }, 0, "in"));
+    const out = try w.spawn(makeEntity(&hole, 0, .{ 5000, 0, 5000 }, 0, "out"));
+    w.linkWormholes(in, out);
+    var ids: [2]u32 = undefined;
+    for (&ids) |*id| {
+        id.* = try w.spawn(makeEntity(&ship, 1, .{ -900, 0, 2000 }, 0, "s"));
+        w.stuffIntoWormhole(id.*, in);
+        // Inside at once and off the map; a move order waits.
+        try testing.expect(w.get(id.*).?.position[0] < -9000);
+        if (id == &ids[1]) w.orderMove(id.*, .{ 1000, 0, 0 });
+        try testing.expectEqual(Duty.wormhole, w.get(id.*).?.duty);
+    }
+    var first_out: ?usize = null;
+    var second_out: ?usize = null;
+    for (0..400) |k| {
+        w.step();
+        const a = w.get(ids[0]).?;
+        const b = w.get(ids[1]).?;
+        if (first_out == null and a.position[0] > -9000) {
+            first_out = k;
+            try testing.expect(World.distance(a.position, .{ 0, 0, 0 }) < 60);
+        }
+        if (second_out == null and b.position[0] > -9000) {
+            second_out = k;
+            // The first is clear of the mouth by then.
+            try testing.expectEqual(Duty.none, a.duty);
+            try testing.expect(World.distance(b.position, .{ 0, 0, 0 }) < 60);
+        }
+    }
+    // Not before the mouth has opened (1 s).
+    try testing.expect(first_out.? >= 9);
+    try testing.expect(second_out.? > first_out.?);
+    try testing.expectEqual(Duty.none, w.get(ids[1]).?.duty);
+    try testing.expect(World.distance(w.get(ids[1]).?.position, .{ 1000, 0, 0 }) < 100);
 }
 
 test "wormholes: a ship waits for the mouth to open and comes out at the partner" {

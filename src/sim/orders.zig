@@ -53,6 +53,7 @@ pub fn orderWarp(self: *World, id: u32, target: [3]f32) void {
 /// A move along `points` in order, as given (a mission script's path:
 /// no pathfinding); the last point is the goal.
 pub fn orderRoute(self: *World, id: u32, points: []const [3]f32) void {
+    if (points.len > 0 and self.moveAfterWormhole(id, points[points.len - 1])) return;
     if (self.orderLocked(id)) return;
     if (points.len == 0) return;
     self.order(id, points[points.len - 1]);
@@ -125,6 +126,7 @@ pub fn order(self: *World, id: u32, target: [3]f32) void {
 }
 
 pub fn orderMove(self: *World, id: u32, target: [3]f32) void {
+    if (self.moveAfterWormhole(id, target)) return;
     if (self.get(id)) |e| if (e.alive and e.movement.canMove() and e.duty != .land) {
         self.leaveGroup(e);
         e.duty = .none;
@@ -293,6 +295,8 @@ pub fn orderMine(self: *World, id: u32, moon_id: ?u32) void {
 pub fn orderLocked(self: *const World, id: u32) bool {
     const e = self.getConst(id) orelse return false;
     if (e.priority_repair) return true;
+    // Inside a wormhole, waiting to come out (Wormhole::StuffCraft).
+    if (e.duty == .wormhole and e.dock_stage == World.stuffed_stage) return true;
     if (self.mothers_move) return false;
     return isMothership(e);
 }

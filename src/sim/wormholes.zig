@@ -55,6 +55,76 @@ pub fn orderWormhole(self: *World, id: u32, wormhole_id: u32) void {
     e.duty_target = wormhole_id;
 }
 
+/// `dock_stage` of a ship put inside a wormhole, and of one coming out
+/// of the wormhole it was put into.
+pub const stuffed_stage: u8 = 3;
+const emerging_stage: u8 = 4;
+
+/// Wormhole::StuffCraft (0x4a6d90, the scripts' StuffIntoWormhole): puts
+/// a ship straight inside `wormhole_id`, off the map, and opens it; the
+/// ship comes out of that same mouth.
+pub fn stuffIntoWormhole(self: *World, id: u32, wormhole_id: u32) void {
+    const w = self.get(wormhole_id) orelse return;
+    const e = self.get(id) orelse return;
+    if (!e.alive or !w.alive or !isWormhole(w) or id == wormhole_id) return;
+    self.startDuty(e, .wormhole);
+    e.duty_target = wormhole_id;
+    e.dock_stage = stuffed_stage;
+    e.repair_since = self.tick;
+    e.after_wormhole = null;
+    e.force_onto_map = false;
+    e.position = .{ -10000, 0, -10000 };
+    e.post = null;
+    e.speed = 0;
+    openMouth(w);
+    if (self.get(w.wormhole_partner)) |p| openMouth(p);
+}
+
+/// A move order for a ship a script put inside a wormhole: kept until it
+/// is out. False for any other ship.
+pub fn moveAfterWormhole(self: *World, id: u32, target: [3]f32) bool {
+    const e = self.get(id) orelse return false;
+    if (e.duty != .wormhole or e.dock_stage < stuffed_stage) return false;
+    e.after_wormhole = target;
+    return true;
+}
+
+/// Starts opening a mouth that is not open yet, and keeps it open.
+fn openMouth(w: *Entity) void {
+    w.wormhole_idle = 0;
+    if (w.wormhole_state == .closed or w.wormhole_state == .closing) {
+        w.wormhole_state = .opening;
+        w.wormhole_timer = if (w.object_type) |t| t.wormhole_time else 2;
+    }
+}
+
+/// Whether a stuffed ship may come out of `w` now: Wormhole::
+/// mSimulateOpenWormhole (0x4a7440) lets out one at a time, in the order
+/// they were put in, while nothing goes through either mouth.
+fn mayEmerge(self: *const World, e: *const Entity, w: *const Entity) bool {
+    for (self.entities.items) |*o| {
+        if (!o.alive or o.id == e.id or o.duty != .wormhole) continue;
+        if (o.duty_target != w.id and (w.wormhole_partner == 0 or o.duty_target != w.wormhole_partner)) continue;
+        if (o.dock_stage == stuffed_stage) {
+            if (o.duty_target != w.id) continue;
+            if (o.repair_since < e.repair_since or (o.repair_since == e.repair_since and o.id < e.id)) return false;
+        } else if (o.dock_stage != 0) return false;
+    }
+    return true;
+}
+
+/// WormholeExitQueueManager::SetSplineCoeff (0x539ec0): out of the
+/// mouth's centre straight ahead, twice both radii (the wormhole's no
+/// more than its ScaleEffectRange).
+fn emergeFrom(e: *Entity, w: *const Entity) void {
+    const reach = @min(radiusOf(w), w.object_type.?.wormhole_scale_range);
+    const fwd: [3]f32 = .{ fmath.sin(e.heading), 0, fmath.cos(e.heading) };
+    const out = 2 * (reach + radiusOf(e));
+    const to: [3]f32 = .{ w.position[0] + fwd[0] * out, w.position[1], w.position[2] + fwd[2] * out };
+    e.position = w.position;
+    wormholeSpline(e, w.position, fwd, to, fwd);
+}
+
 /// The wormhole mouth whose pair makes the cheapest route to `goal`,
 /// if that beats going directly: cost to the mouth, plus
 /// WORMHOLE_PATHING_COST, plus cost from the partner to the goal.
@@ -142,7 +212,9 @@ pub fn followWormhole(e: *Entity, w: *const Entity) bool {
 /// Through a wormhole (WormholeQueueManager, WormholeExitQueueManager):
 /// to the entry point (stage 0), wait for the mouth to open, along a
 /// curve into its centre (stage 1), out of the partner's centre along
-/// a curve the same way on (stage 2).
+/// a curve the same way on (stage 2). Ships a script put inside wait in
+/// line (`stuffed_stage`) and come out of the same mouth
+/// (`emerging_stage`).
 pub fn updateWormholeTrip(self: *World, e: *Entity) void {
     const w = self.get(e.duty_target) orelse {
         e.duty = .none;
@@ -150,7 +222,7 @@ pub fn updateWormholeTrip(self: *World, e: *Entity) void {
         e.stretch = 1;
         return;
     };
-    const exit = self.get(w.wormhole_partner) orelse {
+    const exit = if (e.dock_stage >= stuffed_stage) w else self.get(w.wormhole_partner) orelse {
         e.duty = .none;
         e.dock_stage = 0;
         e.stretch = 1;
@@ -194,16 +266,22 @@ pub fn updateWormholeTrip(self: *World, e: *Entity) void {
                 return;
             }
             // Out of the partner's centre, the way it was going.
-            const fwd: [3]f32 = .{ fmath.sin(e.heading), 0, fmath.cos(e.heading) };
-            const out = 2 * (radiusOf(exit) + radiusOf(e));
-            const to: [3]f32 = .{ exit.position[0] + fwd[0] * out, exit.position[1], exit.position[2] + fwd[2] * out };
-            e.position = exit.position;
-            wormholeSpline(e, exit.position, fwd, to, fwd);
+            emergeFrom(e, exit);
             e.dock_stage = 2;
             e.post = null;
             self.transits.append(self.gpa, .{ .ship = e.id, .entry = w.id, .exit = exit.id }) catch {};
             exit.wormhole_idle = 0;
             if (exit.wormhole_state == .closed) exit.wormhole_state = .open;
+        },
+        stuffed_stage => {
+            openMouth(w);
+            if (self.get(w.wormhole_partner)) |p| openMouth(p);
+            if (w.wormhole_state != .open or !mayEmerge(self, e, w)) return;
+            emergeFrom(e, w);
+            e.force_onto_map = true;
+            e.dock_stage = emerging_stage;
+            const entry = if (w.wormhole_partner != 0) w.wormhole_partner else w.id;
+            self.transits.append(self.gpa, .{ .ship = e.id, .entry = entry, .exit = w.id }) catch {};
         },
         else => {
             exit.wormhole_idle = 0;

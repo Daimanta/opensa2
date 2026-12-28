@@ -811,7 +811,9 @@ pub const Renderer = struct {
             bind.views[0] = b.view;
             bind.samplers[0] = self.sky_sampler;
             sg.applyBindings(bind);
-            const fs: shaders.ModelFsParams = .{ .light_dir = @splat(0), .ambient = @splat(1), .diffuse = @splat(0), .params = .{ 0, 1, 1, 0 } };
+            // Unlit parts take their colour from `diffuse`: white shows the
+            // picture as it is (black would leave the sky black).
+            const fs: shaders.ModelFsParams = .{ .light_dir = @splat(0), .ambient = @splat(1), .diffuse = @splat(1), .params = .{ 0, 1, 1, 0 } };
             sg.applyUniforms(1, sg.asRange(&fs));
             sg.draw(b.first, b.count, 1);
         }
