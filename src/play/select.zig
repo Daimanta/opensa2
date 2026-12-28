@@ -277,7 +277,8 @@ pub fn ownSelected(m: *const MapState) []const u32 {
     for (m.selection.items) |sel| {
         const e = &m.world.entities.items[m.placed.items[sel].entity];
         // Stations still being built take no orders.
-        if (e.team != 1 or !e.alive or !e.complete() or n == S.ids.len) continue;
+        // A colonised planet is its colonists'.
+        if (sim.World.ownerTeam(e) != 1 or !e.alive or !e.complete() or n == S.ids.len) continue;
         S.ids[n] = e.id;
         n += 1;
     }

@@ -963,7 +963,8 @@ pub fn paletteItem(sprite: []const u8, label: []const u8, action: @FieldType(Hud
 pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) usize {
     if (m.selection.items.len == 0) return 0;
     const first = &m.world.entities.items[m.placed.items[m.selection.items[0]].entity];
-    if (first.team != 1 or ownSelected(m).len == 0) return 0;
+    // A colonised planet is its colonists'.
+    if (sim.World.ownerTeam(first) != 1 or ownSelected(m).len == 0) return 0;
     var n: usize = 0;
     const add = struct {
         pub fn f(list: []PaletteItem, count: *usize, it: PaletteItem) void {
@@ -984,10 +985,14 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
     var any_miner = false;
     var any_colony = false;
     var any_assault = false;
+    var all_planets = true;
     for (m.selection.items) |i| {
         const e = &m.world.entities.items[m.placed.items[i].entity];
-        if (e.team != 1 or !e.complete()) continue;
-        if (e.can_decommission) any_decom = true;
+        if (sim.World.ownerTeam(e) != 1 or !e.complete()) continue;
+        const planet = if (e.object_type) |t| t.kind == .planet else false;
+        if (!planet) all_planets = false;
+        // decom.odf: sourceNot = "planet".
+        if (e.can_decommission and !planet) any_decom = true;
         if (e.object_type) |t| {
             if (t.repair_rate > 0) any_mender = true;
             if (t.miner != null) any_miner = true;
@@ -1052,7 +1057,9 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
                 it.dim = !it.selected and (single.?.crew >= sim.World.maxCrew(single.?) or m.world.teams[1].crew < 1);
                 add(items, &n, it);
             }
-            add(items, &n, paletteItem("b_order", "Orders", .{ .order = .orders_menu }));
+            // PopupPaletteImp::mUpdateButtonsAndPosition (0x4fc670): no
+            // orders menu for planets, nor (planet.odf: alert = 0) AI.
+            if (!all_planets) add(items, &n, paletteItem("b_order", "Orders", .{ .order = .orders_menu }));
             if (any_crew) {
                 // Craft::GetIsActive (0x4c70d1): lit while transporting.
                 var it = paletteItem("b_transport", "Transport", .{ .order = .transport });
@@ -1080,8 +1087,9 @@ pub fn paletteItems(m: *MapState, menu: PaletteMenu, items: *[30]PaletteItem) us
             }
             if (builder) add(items, &n, paletteItem("b_build", "Build", .{ .order = .build_menu }));
             if (any_ship) add(items, &n, paletteItem("b_form", "Formations", .{ .order = .formations_menu }));
-            if (builder and facility) add(items, &n, paletteItem("b_rally", "Rally point", .{ .order = .rally }));
-            add(items, &n, paletteItem("b_aiMenu", "AI", .{ .order = .ai_menu }));
+            // rally.odf wants `builder_ship`, which planets lack.
+            if (builder and facility and !all_planets) add(items, &n, paletteItem("b_rally", "Rally point", .{ .order = .rally }));
+            if (!all_planets) add(items, &n, paletteItem("b_aiMenu", "AI", .{ .order = .ai_menu }));
             var sbuf: [sim.max_specials]sim.types.Special = undefined;
             // The single selected object's, or those every ship of a
             // same-type selection shares (an opensa2 addition).
@@ -1241,7 +1249,7 @@ pub fn drawPalette(m: *MapState, hd: *render.hud.Hud, u: *render.ui.Ui) void {
         return;
     }
     const first = &m.world.entities.items[m.placed.items[m.selection.items[0]].entity];
-    if (first.team != 1) return;
+    if (sim.World.ownerTeam(first) != 1) return;
     // Stations still being built have no action menu.
     if (ownSelected(m).len == 0) return;
     if (first.id != state.palette_owner or m.selection.items.len != state.palette_count) {

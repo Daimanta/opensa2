@@ -11,6 +11,16 @@ The palette's commands are defined in `odf/commands/*.odf`
 in the game's `CraftProcess` (Guard, Follow, Scout, Hunt, Decommission,
 StandDown, ...).
 
+## A colonised planet's palette
+
+The root row is PopupPaletteImp::mUpdateButtonsAndPosition (0x4fc670); the
+abilities are ODF keys (names at 0x70477c). A planet is its colonists'
+(`World.ownerTeam`) and has, from planet.odf and station.odf, `facility`,
+`has_crew`, `transporter` and `research`, with `alert = 0`. So it shows
+Recrew, Transport and the build menu (its shield). It has no orders menu
+(skipped for planets), no AI menu (needs `alert`), no rally point (needs
+`builder_ship`) and no decommission (`sourceNot = "planet"`).
+
 ## Settings
 
 | Setting | Values | Rule | Source |

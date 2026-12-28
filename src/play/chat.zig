@@ -175,6 +175,8 @@ pub fn devCommand(line: []const u8) void {
             const t = e.object_type orelse continue;
             if (t.kind != .planet or !t.colonizable) continue;
             e.colonized_by = 1;
+            // A colony without crew is lost at once.
+            e.crew = @max(e.crew, 200);
             e.population = @max(e.population, m.world.pop_levels[1], 1);
             n += 1;
         }

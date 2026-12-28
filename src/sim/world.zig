@@ -446,7 +446,6 @@ pub const form_up_timeout: f32 = 15;
 /// A follower counts as in its slot within this distance (a guess).
 pub const slot_tolerance: f32 = 60;
 
-
 /// A construction event for the presentation (the cinematic camera).
 pub const BuildEvent = struct {
     /// `embryo_begin` / `embryo_cancel`: a Species 8472 embryo starts or
@@ -4541,6 +4540,43 @@ test "a colony ship far away finds its way round a big planet below it and colon
     try testing.expectEqual(@as(usize, 0), w.pods.items.len);
     try testing.expectEqual(@as(i32, 1), w.get(p).?.colonized_by);
     try testing.expect(w.get(p).?.population >= 300 and w.get(p).?.population < 301);
+}
+
+test "a colonised planet recrews from and beams for its colonists' team" {
+    var w = World.init(testing.allocator, 1);
+    defer w.deinit();
+    const planet: ObjectType = .{ .odf = "p", .kind = .planet, .radius = 200, .colonizable = true, .max_crew = 1000, .recrew_rate = 10 };
+    const ship: ObjectType = .{ .odf = "s", .kind = .ship, .max_crew = 100 };
+    const p = try w.spawn(makeEntity(&planet, 0, .{ 0, 0, 0 }, 0, "p"));
+    const s = try w.spawn(makeEntity(&ship, 1, .{ 250, 0, 0 }, 0, "s"));
+    const foe = try w.spawn(makeEntity(&ship, 2, .{ 0, 0, 250 }, 0, "foe"));
+    w.get(p).?.colonized_by = 1;
+    w.get(p).?.crew = 500;
+    w.get(s).?.crew = 50;
+    w.get(foe).?.crew = 50;
+    w.teams[1].crew = 300;
+
+    // Recrewing takes from the colonists' team, not from team 0.
+    const nobody = w.teams[0].crew;
+    w.recrew(p);
+    for (0..10 * 5) |_| w.step();
+    try testing.expect(w.get(p).?.crew > 540);
+    try testing.expect(w.teams[1].crew < 270);
+    try testing.expectEqual(nobody, w.teams[0].crew);
+    w.stopRecrew(p);
+
+    // Friends and enemies are its colonists'.
+    try testing.expect(w.canBeamTo(w.get(p).?, w.get(s).?));
+    w.get(foe).?.shields = 100;
+    try testing.expect(!w.canBeamTo(w.get(p).?, w.get(foe).?));
+    w.orderTransport(p, s);
+    for (0..10 * 20) |_| w.step();
+    try testing.expect(w.get(s).?.crew > 50);
+
+    // It cannot be decommissioned.
+    w.get(p).?.can_decommission = true;
+    w.orderDecommission(p);
+    try testing.expect(w.get(p).?.duty != .decommission);
 }
 
 test "a colonised planet grows from the sparse level and gives its team crew" {

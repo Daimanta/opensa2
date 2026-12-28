@@ -29,6 +29,8 @@ pub fn orderDecommission(self: *World, id: u32) void {
     if (self.orderLocked(id)) return;
     const e = self.get(id) orelse return;
     if (!e.alive or !e.complete() or !e.can_decommission) return;
+    // decom.odf: sourceNot = "planet".
+    if (e.object_type) |t| if (t.kind == .planet) return;
     self.startDuty(e, .decommission);
 }
 
@@ -69,7 +71,7 @@ pub fn stopRecrew(self: *World, id: u32) void {
 pub fn updateRecrew(self: *World, e: *Entity) void {
     if (!e.recrewing) return;
     const t = e.object_type orelse return;
-    const team = self.teamResources(e.team) orelse {
+    const team = self.teamResources(ownerTeam(e)) orelse {
         e.recrewing = false;
         return;
     };
@@ -115,7 +117,8 @@ pub fn ownerTeam(e: *const Entity) i32 {
 pub fn canBeamTo(self: *const World, e: *const Entity, t: *const Entity) bool {
     if (!t.alive or e.id == t.id or !beamable(t) or beingRecycled(t) or !self.raceMayBeam(e, t)) return false;
     const owner = ownerTeam(t);
-    const friendly = owner == e.team or (owner > 0 and owner < economy.max_teams and e.team > 0 and e.team < economy.max_teams and self.allied[@intCast(e.team)][@intCast(owner)]);
+    const own = ownerTeam(e);
+    const friendly = owner == own or (owner > 0 and owner < economy.max_teams and own > 0 and own < economy.max_teams and self.allied[@intCast(own)][@intCast(owner)]);
     if (friendly) return t.crew < maxCrew(t);
     return t.shields < 0.01;
 }
@@ -133,7 +136,8 @@ pub fn raceMayBeam(self: *const World, e: *const Entity, t: *const Entity) bool 
     const n = economy.max_teams;
     const owner = ownerTeam(t);
     if (owner >= 0 and owner < n and !self.race_crew[@intCast(owner)].can_be_commandeered) return false;
-    if (owner != e.team and e.team >= 0 and e.team < n and !self.race_crew[@intCast(e.team)].can_commandeer) return false;
+    const own = ownerTeam(e);
+    if (owner != own and own >= 0 and own < n and !self.race_crew[@intCast(own)].can_commandeer) return false;
     return true;
 }
 
@@ -278,7 +282,9 @@ fn sendPartyStep(self: *World, e: *Entity, t: *Entity, timer: *f32) PartyState {
     // its race's red crew status (Craft::TransporterSimulate compares
     // (crew - TRANSPORTER_MAX) / full crew with crewRedStatus).
     const full = maxCrew(e);
-    const keep = if (e.team >= 0 and e.team < economy.max_teams) self.race_crew[@intCast(e.team)].red else 0.2;
+    // A planet's parties are its colonists'.
+    const own = ownerTeam(e);
+    const keep = if (own >= 0 and own < economy.max_teams) self.race_crew[@intCast(own)].red else 0.2;
     if (full > 0 and (e.crew - transporter_party) / full < keep) return .stop;
     const party = @min(transporter_party, e.crew - 1);
     const tteam = ownerTeam(t);
@@ -287,7 +293,7 @@ fn sendPartyStep(self: *World, e: *Entity, t: *Entity, timer: *f32) PartyState {
     // shields (a Disable of type 3), for TRANSPORTER_ACTION_DELAY on
     // an enemy; they stay down while it keeps transporting.
     const drop_shields = if (e.object_type) |x| x.disable_shields_on_transport else true;
-    const friendly = tteam == e.team or (tteam > 0 and tteam < economy.max_teams and e.team > 0 and e.team < economy.max_teams and self.allied[@intCast(e.team)][@intCast(tteam)]);
+    const friendly = tteam == own or (tteam > 0 and tteam < economy.max_teams and own > 0 and own < economy.max_teams and self.allied[@intCast(own)][@intCast(tteam)]);
     if (friendly) {
         // Friendly parties arrive at once.
         const move = @min(party, @max(maxCrew(t) - t.crew, 0));
@@ -304,10 +310,10 @@ fn sendPartyStep(self: *World, e: *Entity, t: *Entity, timer: *f32) PartyState {
     // Enemies: shields down, and both sides able to board.
     if (t.shields >= 0.01) return .going;
     const own_type = e.object_type orelse return .stop;
-    const strength = self.raceBoarding(e.team) * own_type.boarding_party_strength;
+    const strength = self.raceBoarding(own) * own_type.boarding_party_strength;
     if (strength <= 0 or self.raceBoarding(tteam) <= 0) return .stop;
     e.crew -= party;
-    self.boarding.append(self.gpa, .{ .target = t.id, .team = e.team, .race = e.race(), .size = party, .strength = strength, .timer = transporter_action_delay }) catch {};
+    self.boarding.append(self.gpa, .{ .target = t.id, .team = own, .race = if (own_type.kind == .planet) "" else e.race(), .size = party, .strength = strength, .timer = transporter_action_delay }) catch {};
     self.parties.append(self.gpa, .{ .from = e.id, .to = t.id }) catch {};
     // The target's shields stay down for its shieldDelay.
     if (t.object_type) |x| {
