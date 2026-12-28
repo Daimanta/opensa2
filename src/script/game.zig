@@ -608,7 +608,7 @@ pub const Game = struct {
     fn counts(e: *const Entity, team: i32, odf: ?[]const u8) bool {
         if (!e.alive or e.construction < 1) return false;
         if (team >= 0 and World.ownerTeam(e) != team) return false;
-        if (odf) |o| return std.ascii.eqlIgnoreCase(e.odf, o);
+        if (odf) |o| return std.ascii.eqlIgnoreCase(stemOf(e.odf), stemOf(o));
         return isUnit(e) or (e.object_type != null and e.object_type.?.research_pod);
     }
 
@@ -870,7 +870,7 @@ pub const Game = struct {
                 if (!e.alive or !isUnit(e)) continue;
                 if (args[3] & 0xff != 0 and !e.movement.canMove()) continue;
                 if (team != -1 and e.team != team) continue;
-                if (odf) |o| if (!std.ascii.eqlIgnoreCase(e.odf, o)) continue;
+                if (odf) |o| if (!std.ascii.eqlIgnoreCase(stemOf(e.odf), stemOf(o))) continue;
                 ids.append(self.gpa, e.id) catch return 0;
             }
             for (ids.items) |id| self.aiCommand(id, args[0], 0);
@@ -1522,7 +1522,7 @@ pub const Game = struct {
             };
             return 0;
         }
-        if (eql(u8, name, "IsOdf")) return @intFromBool(if (self.entity(h)) |e| std.ascii.eqlIgnoreCase(e.odf, str(args[1]) orelse "") else false);
+        if (eql(u8, name, "IsOdf")) return @intFromBool(if (self.entity(h)) |e| std.ascii.eqlIgnoreCase(stemOf(e.odf), stemOf(str(args[1]) orelse "")) else false);
         if (eql(u8, name, "IsStation")) return @intFromBool(if (self.entity(h)) |e| (if (e.object_type) |t| types.isStation(t.kind) else false) else false);
         if (eql(u8, name, "IsShipAliveAndOffMap")) return 0;
         if (eql(u8, name, "RandomGetUnsigned")) {

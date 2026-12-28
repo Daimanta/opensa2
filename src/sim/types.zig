@@ -586,7 +586,7 @@ pub const Special = struct {
 pub const speed_boost_seconds: f32 = 10;
 
 pub const ObjectType = struct {
-    /// ODF name as referenced (e.g. "fdestroy").
+    /// ODF name without its extension (e.g. "fdestroy").
     odf: []const u8,
     kind: Kind,
     class_label: []const u8 = "",
@@ -925,8 +925,10 @@ pub const LoadOptions = struct {
 pub fn loadWith(arena: Allocator, db: *odf.Database, odf_name_in: []const u8, opts: LoadOptions) Allocator.Error!ObjectType {
     const gpa = arena;
     // The type outlives the caller's string (scripts pass names that live
-    // in the mission DLL's memory), so it keeps its own copy.
-    const odf_name = try arena.dupe(u8, odf_name_in);
+    // in the mission DLL's memory), so it keeps its own copy. Scripts and
+    // build lists may write "fente.odf": models, icons and tech are looked
+    // up by the bare name.
+    const odf_name = try arena.dupe(u8, stem(odf_name_in));
     var obj = db.resolve(gpa, odf_name) catch return .{ .odf = odf_name, .kind = .other, .missing = true };
     defer odf.deinitObject(&obj, gpa);
     const label = obj.getString("classLabel") orelse "";
@@ -1805,6 +1807,8 @@ test "type from an ODF with includes and a physics file" {
     defer table.deinit();
     const t = try table.get("XDest.odf");
     try testing.expectEqual(Kind.ship, t.kind);
+    // Models and icons are looked up by this name: no extension.
+    try testing.expectEqualStrings("XDest", t.odf);
     try testing.expectEqualStrings("Test Class", t.unit_name);
     try testing.expectEqualStrings("destroyer", t.ship_class);
     try testing.expectEqual(@as(f32, 140), t.costs.dilithium);
