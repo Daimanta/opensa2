@@ -396,52 +396,66 @@ fn actTough(st: *State, s: f32) void {
     }
 }
 
-/// The part of Choose_AIP that picks on weak teams (AI::TeamAttackAll):
-/// after 600 s a team below 0.2 of the average strength, after 1200 s
-/// one below 0.65 of it, and after 1800 s any team, is attacked by every
-/// computer player, at most once every 420 s.
-fn gangUp(w: *World) void {
+/// Whether a computer player is due to attack with everything it has
+/// (Choose_AIP_For_Each_Multi_Player_AI, 0x44bf21): after 600 s below
+/// 0.2 of the average strength, after 1200 s below 0.65 of it, after 1800 s
+/// always; more than 420 s apart.
+fn attackAllDue(w: *const World, team: usize) bool {
     const secs = @as(f32, @floatFromInt(w.tick)) * world_mod.dt;
-    if (secs <= 600) return;
+    if (secs <= 600) return false;
+    const gap: u64 = @intFromFloat(420 / world_mod.dt);
+    if (w.gang_tick[team] != 0 and w.tick - w.gang_tick[team] <= gap) return false;
+    const own = strength(w, team);
+    if (own <= 0) return false;
+    if (secs > 1800) return true;
     var total: f32 = 0;
     var n: f32 = 0;
-    var str: [economy.max_teams]f32 = @splat(0);
     for (1..economy.max_teams) |t| if (w.active[t]) {
-        str[t] = strength(w, t);
-        if (str[t] > 0) {
-            total += str[t];
+        const s = strength(w, t);
+        if (s > 0) {
+            total += s;
             n += 1;
         }
     };
-    if (n == 0) return;
+    if (n == 0) return false;
     const avg = total / n;
-    const gap: u64 = @intFromFloat(420 / world_mod.dt);
-    for (1..economy.max_teams) |t| {
-        if (str[t] <= 0) continue;
-        const due = secs > 1800 or (str[t] <= avg * 0.65 and secs > 1200) or (str[t] <= avg * 0.2 and secs > 600);
-        if (!due or (w.gang_tick[t] != 0 and w.tick - w.gang_tick[t] <= gap)) continue;
-        w.gang_tick[t] = w.tick;
-        // Every computer player hostile to it sends its idle warships.
-        for (w.ai, 0..) |a, ai_team| {
-            if (a == null or ai_team == t or a.?.difficulty == 0) continue;
-            var target: ?u32 = null;
-            var best: f32 = std.math.inf(f32);
-            const home = homeOf(w, @intCast(ai_team)) orelse continue;
-            for (w.entities.items) |*e| {
-                // AI::TeamAttackAll skips derelicts.
-                if (!e.alive or e.team != @as(i32, @intCast(t)) or !e.targetable() or e.crewless()) continue;
-                if (!(w.allied[ai_team][t] == false)) continue;
-                const d = World.distance(home, e.position);
-                if (d < best) {
-                    best = d;
-                    target = e.id;
-                }
-            }
-            const tid = target orelse continue;
-            for (w.entities.items) |*e| {
-                if (e.team == @as(i32, @intCast(ai_team)) and !e.special_forces and isWarship(e) and e.attack == null) w.orderAttack(e.id, tid);
-            }
+    return (secs > 1200 and own <= avg * 0.65) or own <= avg * 0.2;
+}
+
+/// AI::TeamAttackAll (0x44d8b0): `team` sends each of its own warships at
+/// a random enemy craft it sees (a station also when it is on explored
+/// ground); with none, to the cell with the most enemy starbases. Its
+/// derelicts, and ships whose engines or life support are down, are blown
+/// up. Stations, builders, freighters and cargo ships take no part.
+fn teamAttackAll(w: *World, team: usize) void {
+    const own: i32 = @intCast(team);
+    const map: ?*const strategic.Map = w.strategic[team];
+    var foes: std.ArrayList(u32) = .empty;
+    defer foes.deinit(w.gpa);
+    for (w.entities.items) |*e| {
+        if (!e.alive or e.team < 1 or e.team == own or e.team >= economy.max_teams) continue;
+        if (w.allied[team][@intCast(e.team)] or !e.targetable()) continue;
+        const t = e.object_type orelse continue;
+        const station = types.isStation(t.kind);
+        if (t.kind != .ship and !station) continue;
+        const known = station and if (map) |m| m.explored[m.cellClamped(e.position)] != 0 else false;
+        if (e.seenBy(own) or known) foes.append(w.gpa, e.id) catch return;
+    }
+    for (w.entities.items) |*e| {
+        if (!e.alive or e.team != own or !e.complete()) continue;
+        const t = e.object_type orelse continue;
+        if (t.kind != .ship or t.miner != null or t.cargo_ship or t.bees != null or t.build_items.len > 0) continue;
+        if (e.crewless() or e.disabled(.engines) or e.disabled(.life_support)) {
+            w.destroy(e);
+            continue;
         }
+        // (The original sends unarmed ships too.)
+        if (!isWarship(e)) continue;
+        if (foes.items.len > 0) {
+            w.orderAttack(e.id, foes.items[w.rng.random().uintLessThan(usize, foes.items.len)]);
+        } else if (map) |m| if (m.enemy_base_count > 0) {
+            w.order(e.id, m.centre(m.enemy_base_cell[0] * m.cols + m.enemy_base_cell[1], e.position[1]));
+        };
     }
 }
 
@@ -460,11 +474,10 @@ fn instantAction(w: *World, table: *types.Table, st: *State, team: i32, home: [3
     _ = home;
     const ti: usize = @intCast(team);
     chooseStrategy(w, st, ti);
-    // The first computer player in the world does the ganging up.
-    for (w.ai, 0..) |a, t| if (a != null and a.?.difficulty > 0) {
-        if (t == ti) gangUp(w);
-        break;
-    };
+    if (attackAllDue(w, ti)) {
+        w.gang_tick[ti] = w.tick;
+        teamAttackAll(w, ti);
+    }
     const plan = lib.get(strategyName(st));
     var nb: [64]u8 = undefined;
     var list_name: []const u8 = buildListName(&nb, st);
@@ -1051,6 +1064,66 @@ test "ai: rebuilds a construction ship, then attacks with a wave" {
     }
     try testing.expect(saw_constructor);
     try testing.expect(!w.get(enemy).?.alive);
+}
+
+test "ai: an attack with everything goes at random visible enemies, not at one team" {
+    const gun: types.Weapon = .{ .odf = "gun", .range = 400, .shot_delay = 1, .hit_chance = 1, .ordnance = .{ .damage = 1, .speed = 1e6 } };
+    const guns = [_]types.Weapon{gun};
+    const war: types.ObjectType = .{ .odf = "war", .kind = .ship, .max_health = 100, .weapons = &guns, .costs = .{ .crew = 10 }, .movement = .{ .max_speed = 100, .accel = 1, .turn_rate = 3 } };
+    var w = World.init(testing.allocator, 9);
+    defer w.deinit();
+    // Teams 1 to 3 on their own; team 4 allied with team 2.
+    w.setAlliances(&.{ 0, 1, 2, 3, 2, 105, 106, 107, 108 });
+    for (1..5) |t| w.active[t] = true;
+    var own: [40]u32 = undefined;
+    for (&own) |*id| id.* = try w.spawn(world_mod.makeEntity(&war, 2, .{ 0, 0, 0 }, 0, "own"));
+    const human = try w.spawn(world_mod.makeEntity(&war, 1, .{ 3000, 0, 0 }, 0, "a"));
+    const other = try w.spawn(world_mod.makeEntity(&war, 3, .{ 3000, 0, 500 }, 0, "b"));
+    const friend = try w.spawn(world_mod.makeEntity(&war, 4, .{ 3000, 0, 900 }, 0, "c"));
+    const unseen = try w.spawn(world_mod.makeEntity(&war, 3, .{ 9000, 0, 0 }, 0, "d"));
+    for ([_]u32{ human, other, friend }) |id| w.get(id).?.seen = 1 << 2;
+    w.get(unseen).?.seen = 0;
+    // One with its engines down and a derelict: blown up.
+    w.get(own[0]).?.offline = 1 << @backingInt(types.Subsystem.engines);
+    w.get(own[1]).?.crew = 0;
+    teamAttackAll(&w, 2);
+    try testing.expect(!w.get(own[0]).?.alive);
+    try testing.expect(!w.get(own[1]).?.alive);
+    var at: [2]usize = .{ 0, 0 };
+    for (own[2..]) |id| {
+        const a = w.get(id).?.attack.?;
+        try testing.expect(a == human or a == other);
+        at[@intFromBool(a == other)] += 1;
+    }
+    try testing.expect(at[0] > 5 and at[1] > 5);
+    // Nobody else moved.
+    for ([_]u32{ human, other, friend, unseen }) |id| try testing.expect(w.get(id).?.attack == null);
+}
+
+test "ai: when an attack with everything is due" {
+    const hull: types.ObjectType = .{ .odf = "s", .kind = .ship, .max_health = 100 };
+    var w = World.init(testing.allocator, 9);
+    defer w.deinit();
+    for (1..3) |t| w.active[t] = true;
+    // Team 1 has 1 ship and team 2 has 3: 0.5 and 1.5 of the average.
+    for ([_]i32{ 1, 2, 2, 2 }) |t| _ = try w.spawn(world_mod.makeEntity(&hull, t, .{ 0, 0, 0 }, 0, "s"));
+    const at = struct {
+        fn f(x: *World, secs: f32) void {
+            x.tick = @intFromFloat(secs / world_mod.dt);
+        }
+    }.f;
+    at(&w, 1100);
+    try testing.expect(!attackAllDue(&w, 1));
+    at(&w, 1210);
+    try testing.expect(attackAllDue(&w, 1));
+    try testing.expect(!attackAllDue(&w, 2));
+    at(&w, 1810);
+    try testing.expect(attackAllDue(&w, 2));
+    w.gang_tick[2] = w.tick;
+    at(&w, 2200);
+    try testing.expect(!attackAllDue(&w, 2));
+    at(&w, 2240);
+    try testing.expect(attackAllDue(&w, 2));
 }
 
 test "ai: follows an AIP build list in order, and can be told not to attack" {

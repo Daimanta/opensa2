@@ -27,10 +27,25 @@ AI+0xc0[team] its strategy (1 endgame, 2 defensive, 3 exploration,
   team acts tough (`<race>_offensive_list` and `a2_hard_aggressive`,
   best strength kept in +0xd4); below the recorded strength or below the
   best / 1.4 it stops and the strategy is chosen afresh (+0xc0 = 0).
-- **Ganging up.** For every team: after 1800 s, or after 1200 s when at
-  most 0.65 of the average, or after 600 s when at most 0.2 of it, and
-  if 420 s have passed since the last time, AI::TeamAttackAll sends every
-  computer player at it.
+- **Attacking with everything** (AI::TeamAttackAll 0x44d8b0). For each
+  computer player: after 1800 s, or after 1200 s when its strength is at
+  most 0.65 of the average, or after 600 s when at most 0.2 of it, and if
+  more than 420 s have passed since its last time. The team passed in is
+  the *attacker*: each of its own ships gets AiCommand 6 with a target
+  picked at random (RandomSequence::GetUnsigned) from the enemy crafts it
+  sees, plus `is_starbase` ones it has seen before (GameObject +0x10);
+  with none, Get_Main_Enemy_Base_Location. Already attacking ships are sent
+  too. `is_starbase` crafts, producers, construction ships, freighters and
+  cargo ships are left out. Its other crafts that are derelict, or whose
+  engines or life support do not work (or are switched off, or have
+  disable time left), are blown up (Craft::Explode). It returns true when
+  the team has neither ships to send nor producers left; the caller then
+  sends an in-game session message about that player.
+
+  opensa2 (`teamAttackAll` in src/sim/ai.zig) sends armed ships only, takes
+  "seen before" to mean on explored ground, and sends no message. It used
+  to have this backwards, every computer player attacking the team that
+  was due, which singled out the human (always team 1).
 
 ## Build lists (AI::Load_Build_List_For_Multi_Player_AI 0x44bb60)
 

@@ -1432,7 +1432,8 @@ pub const World = struct {
     /// these.
     cost_factor: [economy.max_teams]f32 = @splat(1),
     build_factor: [economy.max_teams]f32 = @splat(1),
-    /// When each team was last ganged up on (AI::TeamAttackAll), in ticks.
+    /// When each computer player last attacked with everything
+    /// (AI::TeamAttackAll), in ticks.
     gang_tick: [economy.max_teams]u64 = @splat(0),
     /// Object types, for AI build decisions.
     table: ?*types.Table = null,
